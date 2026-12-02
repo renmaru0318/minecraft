@@ -40,11 +40,11 @@
 
       /* マルチパネル */
       #panelBtn {
-        position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px; z-index: 30;
+        position: fixed; top: calc(50px + env(safe-area-inset-top)); left: 10px; z-index: 30;
         display: none;
       }
       #panel {
-        position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px; z-index: 29;
+        position: fixed; top: calc(50px + env(safe-area-inset-top)); left: 10px; z-index: 29;
         width: min(330px, calc(100vw - 20px)); max-height: min(78vh, 640px); overflow-y: auto;
         padding: 12px; font-size: 13px; line-height: 1.5;
       }
@@ -160,12 +160,12 @@
         background: #5c5c5c; color: #fff; font-size: 12px; font-weight: 700; padding: 4px 6px;
       }
 
-      /* ホットバーは2段に折り返して全ブロック表示 */
-      #hotbar { flex-wrap: wrap; justify-content: center; max-width: 96vw; }
+      /* ホットバーは9スロット1段 */
+      #hotbar { flex-wrap: nowrap; justify-content: center; max-width: 98vw; }
 
       /* 画面上チャット（オーバーレイ） */
       #chatOverlay {
-        position: fixed; left: 10px; bottom: calc(168px + env(safe-area-inset-bottom)); z-index: 18;
+        position: fixed; left: 10px; bottom: calc(150px + env(safe-area-inset-bottom)); z-index: 18;
         max-width: min(430px, 78vw); pointer-events: none;
         display: flex; flex-direction: column; gap: 3px; align-items: flex-start;
       }
@@ -204,14 +204,14 @@
       /* サバイバルHUD（ハート・空腹：本家と同じく左=ハート／右=空腹の1列） */
       #survHud {
         position: fixed; left: 50%; transform: translateX(-50%);
-        bottom: calc(126px + env(safe-area-inset-bottom)); z-index: 19; pointer-events: none;
+        bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 19; pointer-events: none;
         display: flex; justify-content: space-between; align-items: flex-end;
-        width: min(492px, 96vw);
+        width: min(444px, 96vw);
       }
       #hearts, #hunger { display: flex; gap: 1px; }
       #hearts img, #hunger img { width: 19px; height: 19px; image-rendering: pixelated; display: block; }
       /* スマホではホットバーが縦に伸びるので、HUDをその分上へ逃がす */
-      @media (max-width: 560px) { #survHud { bottom: calc(178px + env(safe-area-inset-bottom)); } }
+      @media (max-width: 560px) { #survHud { bottom: calc(72px + env(safe-area-inset-bottom)); } }
 
       /* 掘りゲージ */
       #mineGauge {
@@ -227,7 +227,7 @@
       /* インベントリ（本家風：明るいグレーのベベルパネル） */
       #invPanel {
         position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 45;
-        width: min(430px, calc(100vw - 20px)); max-height: min(82vh, 620px); overflow-y: auto; padding: 12px;
+        width: min(660px, calc(100vw - 16px)); max-height: min(82vh, 620px); overflow-y: auto; padding: 12px;
         background: #c6c6c6; color: #262626; border: 2px solid #0d0d0d; border-radius: 0;
         box-shadow: inset 2px 2px 0 #ffffff, inset -2px -2px 0 #555555, 0 6px 24px rgba(0,0,0,0.45);
       }
@@ -248,17 +248,158 @@
       .invCell .ct { position: absolute; top: 1px; right: 4px; font-size: 12px; font-weight: 700; text-shadow: 0 1px 3px #000; }
       .invCell .foodIcon { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 30px; }
 
+      /* ダメージを受けたときの赤フラッシュ（チカチカではなく、ふわっと点いて消える） */
+      #damageFlash {
+        position: fixed; inset: 0; z-index: 34; pointer-events: none; opacity: 0;
+        background: radial-gradient(ellipse at center, rgba(200,0,0,0) 40%, rgba(205,15,15,0.55) 100%);
+        transition: opacity 0.55s ease-out;
+      }
+      /* 死亡画面 */
+      #deathScreen {
+        position: fixed; inset: 0; z-index: 60; background: rgba(96,10,10,0.58);
+        flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        text-align: center; padding: 20px;
+      }
+      #deathScreen h2 { font-size: 34px; margin: 0; letter-spacing: 3px; text-shadow: 2px 2px 0 rgba(0,0,0,0.65); }
+      #deathScreen p { margin: 0; font-size: 14px; color: rgba(255,255,255,0.9); text-shadow: 1px 1px 0 rgba(0,0,0,0.6); }
+      #deathScreen button { font-size: 17px; padding: 12px 30px; min-height: 54px; margin-top: 6px; }
+      #settings .setHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 4px; }
+      #settings .setHead b { font-size: 14px; }
+
       /* ホットバーの所持数 */
       .slot .cnt { left: auto; right: 3px; bottom: auto; top: 1px; background: none; text-align: right; font-size: 11px; font-weight: 700; text-shadow: 0 1px 3px #000; }
 
       /* タッチボタンを大きく */
       .tbtn { width: 70px; height: 70px; font-size: 14px; }
       #jumpBtn { width: 84px; height: 84px; }
+
+      /* 座標表示（左上） */
+      #coords {
+        position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px; z-index: 28;
+        padding: 4px 10px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.4px;
+        background: rgba(0,0,0,0.5); border-radius: 6px; pointer-events: none;
+        font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+      #coords .biome { color: #ffd76a; font-weight: 700; }
+
+      /* クラフト画面（作業台風パネル：左=レシピ一覧／右=3×3グリッド） */
+      #craftPanel {
+        position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 46;
+        width: min(600px, calc(100vw - 20px)); max-height: min(84vh, 640px); overflow-y: auto; padding: 12px;
+        background: #c6c6c6; color: #262626; border: 2px solid #0d0d0d; border-radius: 0;
+        box-shadow: inset 2px 2px 0 #ffffff, inset -2px -2px 0 #555555, 0 6px 24px rgba(0,0,0,0.45);
+      }
+      #craftPanel .small { color: #4a4a4a; }
+      #craftPanel .invHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      #craftPanel h2 { margin: 0; font-size: 15px; flex: none; }
+      #craftPanel .invHead .small { flex: 1; }
+      .craftBody { display: flex; gap: 10px; align-items: flex-start; margin-top: 6px; }
+      .recipeList { width: 178px; flex: none; max-height: 320px; overflow-y: auto; }
+      #invCraftList { width: 150px; max-height: 220px; }
+      @media (max-width: 560px) { .recipeList { width: 138px; } #invCraftList { width: 118px; } }
+      .rrow {
+        display: flex; align-items: center; gap: 6px; margin: 4px 0; padding: 4px 6px; cursor: pointer;
+        background: #b5b5b5; border: 2px solid; border-color: #2f2f2f #ffffff #ffffff #2f2f2f;
+      }
+      .rrow.sel { background: #a9c98b; outline: 2px solid #3d5a24; outline-offset: -2px; }
+      .rrow.cant { opacity: 0.55; }
+      .rrow .ric {
+        width: 30px; height: 30px; flex: none; background-color: #8b8b8b;
+        border: 2px solid; border-color: #2f2f2f #ffffff #ffffff #2f2f2f;
+        background-size: 88%; background-position: center; background-repeat: no-repeat; image-rendering: pixelated;
+      }
+      .rrow .rnm { font-size: 12px; font-weight: 700; line-height: 1.25; }
+      .rrow .rct { margin-left: auto; font-size: 11px; font-weight: 700; color: #3d3d3d; flex: none; }
+      .craftRight { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+      .cgrid { display: grid; gap: 3px; }
+      .cgrid3 { grid-template-columns: repeat(3, 42px); }
+      .cgrid2 { grid-template-columns: repeat(2, 42px); }
+      .citem {
+        width: 34px; height: 34px; flex: none; position: relative; background-color: #8b8b8b;
+        border: 2px solid; border-color: #2f2f2f #ffffff #ffffff #2f2f2f;
+        background-size: 88%; background-position: center; background-repeat: no-repeat; image-rendering: pixelated;
+      }
+      .cgrid .citem { width: 42px; height: 42px; }
+      .citem.big { width: 46px; height: 46px; }
+      .citem .ct { position: absolute; right: 1px; bottom: 0; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+      .citem .have { position: absolute; left: 1px; top: 0; font-size: 9px; font-weight: 700; color: #ffe27a; text-shadow: 0 1px 2px #000; }
+      .citem.lack { outline: 2px solid rgba(200,40,40,0.85); outline-offset: -2px; }
+      .carrow { font-weight: 700; color: #3d3d3d; flex: none; }
+      .craftOutRow { display: flex; align-items: center; gap: 8px; }
+      .craftOutRow button { min-height: 38px; padding: 4px 16px; }
+      .slot.empty { background-color: rgba(139,139,139,0.45); }
+
+      /* チェスト画面（中身はマルチで共有） */
+      #chestPanel {
+        position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 47;
+        width: min(480px, calc(100vw - 16px)); max-height: min(86vh, 640px); overflow-y: auto; padding: 12px;
+        background: #c6c6c6; color: #262626; border: 2px solid #0d0d0d; border-radius: 0;
+        box-shadow: inset 2px 2px 0 #ffffff, inset -2px -2px 0 #555555, 0 6px 24px rgba(0,0,0,0.45);
+      }
+      #chestPanel .small { color: #4a4a4a; }
+      #chestPanel .invHead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      #chestPanel h2 { margin: 0; font-size: 15px; flex: none; }
+      #chestPanel .invHead .small { flex: 1; }
+      .chestGrid { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; margin-top: 6px; }
+      .chestCell {
+        aspect-ratio: 1 / 1; position: relative; background-color: #8b8b8b; cursor: pointer;
+        border: 2px solid; border-color: #2f2f2f #ffffff #ffffff #2f2f2f;
+        background-size: 88%; background-position: center; background-repeat: no-repeat; image-rendering: pixelated;
+      }
+      .chestCell .ct { position: absolute; right: 1px; bottom: 0; font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+      #chestInv .invCell { width: 52px; height: 52px; }
+
+      /* インベントリ画面（本家風：左=レシピ一覧／右上=2×2クラフト／その下=持ち物3×9、間を空けてホットバー1×9） */
+      .invBody { display: flex; gap: 10px; align-items: flex-start; margin-top: 4px; }
+      .invLeft { width: 152px; flex: none; min-width: 0; }
+      .invLeft .invCat:first-child, .invRight .invCat:first-child { margin-top: 2px; }
+      #invCraftList { width: 100%; max-height: 300px; }
+      .invRight { flex: 1; min-width: 0; }
+      .invChips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+      .invChips button { min-height: 30px; padding: 3px 8px; font-size: 11px; }
+      .invChips button.sel { background: #a9c98b; color: #22301a; outline: 2px solid #3d5a24; outline-offset: -2px; }
+      .invSlots { display: grid; grid-template-columns: repeat(9, 1fr); gap: 3px; }
+      .invSlot {
+        aspect-ratio: 1 / 1; position: relative; background-color: #8b8b8b; cursor: pointer;
+        border: 2px solid; border-color: #2f2f2f #ffffff #ffffff #2f2f2f;
+        background-size: 88%; background-position: center; background-repeat: no-repeat; image-rendering: pixelated;
+      }
+      .invSlot.empty { opacity: 0.5; cursor: default; }
+      .invSlot.sel { outline: 3px solid #ffffff; outline-offset: -3px; }
+      .invSlot .nm { position: absolute; left: 0; right: 0; bottom: 0; font-size: 8px; line-height: 1.15; text-align: center; background: rgba(0,0,0,0.45); color: #fff; white-space: nowrap; overflow: hidden; }
+      .invSlot .ct { position: absolute; top: 0; right: 2px; font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+      .invSpacer { height: 12px; }
+      @media (max-width: 560px) {
+        #invPanel { padding: 8px; }
+        .invLeft { width: 100px; }
+        #invCraftList { max-height: 240px; }
+        .invSlot .nm { display: none; }
+        .invChips button { font-size: 10px; padding: 2px 6px; }
+      }
+
+      /* 装備スロット（インベントリ内） */
+      .equipRow { display: flex; gap: 4px; flex-wrap: wrap; }
+      .equipSlot {
+        width: 56px; height: 56px; border: 2px solid; border-color: #2f2f2f #ffffff #ffffff #2f2f2f;
+        background-color: #8b8b8b; background-size: 88%; background-position: center; background-repeat: no-repeat;
+        image-rendering: pixelated; cursor: pointer; position: relative;
+      }
+      .equipSlot .nm { position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; text-align: center; background: rgba(0,0,0,0.5); color: #fff; padding: 1px 0; }
+      .equipSlot.esEmpty { opacity: 0.6; }
+
+      /* スキン選択スウォッチ（設定内） */
+      .swatches { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+      .sw { width: 24px; height: 24px; min-height: 24px; padding: 0; border: 2px solid rgba(0,0,0,0.55); border-radius: 3px; cursor: pointer; }
+      .sw.sel { outline: 2px solid #ffd94a; outline-offset: 1px; }
+
+      /* トースト通知は出さない（ユーザー要望） */
+      #toast { display: none !important; }
     </style>
   </head>
   <body>
     <canvas id="gl"></canvas>
 
+    <div id="coords">X: 0 Y: 0 Z: 0</div>
     <div id="cross"></div>
     <div id="nameplate"></div>
     <div id="toast"></div>
@@ -267,12 +408,13 @@
     <div id="toolbar">
       <button id="viewBtn" title="Vキーでも切替">視点：1人称</button>
       <button id="modeBtn" title="Mキーでも切替（自分のモードだけ変わります）">モード：クリエイティブ</button>
-      <button id="invBtn" class="sub" title="Eキーでも開きます">バッグ</button>
+      <button id="invBtn" class="sub" title="Eキーでも開きます">インベントリ</button>
       <button id="chatOpenBtn" title="Tキー / Enterでも開きます">チャット</button>
       <button id="settingsBtn" class="sub">設定</button>
     </div>
 
     <div id="settings" class="plate" style="display:none">
+      <div class="setHead"><b>設定</b><button id="settingsClose" class="sub" title="設定を閉じます">閉じる ✕</button></div>
       <div class="srow"><span>影モッド</span><button id="shadowBtn" class="on" title="AO＋落ち影。OFFで軽くなります">影：ON</button></div>
       <div class="srow"><span>描画距離</span>
         <select id="distSel" title="遠いほど重くなります">
@@ -283,7 +425,11 @@
       </div>
       <div class="srow"><span>視点の感度 <b id="sensVal">1.0</b></span><input type="range" id="sensSlider" min="30" max="200" value="100" /></div>
       <div class="srow"><span>ゲームモード</span><button id="modeBtn2" class="sub">モード：クリエイティブ</button></div>
-      <div class="small">Mキー：モード切替 / Eキー：インベントリ<br />クリエイティブではSpace 2回押しで飛行、サバイバルでは体力と所持数があります。</div>
+      <div class="srow"><span>スキン：肌の色</span><div class="swatches" id="skinTone"></div></div>
+      <div class="srow"><span>スキン：髪の色</span><div class="swatches" id="skinHair"></div></div>
+      <div class="srow"><span>スキン：服の色</span><div class="swatches" id="skinShirt"></div></div>
+      <div class="srow"><span>スキン：ズボンの色</span><div class="swatches" id="skinPants"></div></div>
+      <div class="small">Mキー：モード切替 / Eキー：インベントリ<br />クリエイティブではSpace 2回押しで飛行、サバイバルでは体力と所持数があります。<br />スキンは三人称表示とマルチの相手にも反映されます。</div>
     </div>
 
     <div id="chatOverlay"></div>
@@ -291,6 +437,13 @@
       <input type="text" id="chatBarInput" maxlength="120" placeholder="メッセージ（Enterで送信）" />
       <button id="chatBarSend">送信</button>
       <button id="chatBarClose" class="sub">閉じる</button>
+    </div>
+
+    <div id="damageFlash"></div>
+    <div id="deathScreen" style="display:none">
+      <h2>やられた！</h2>
+      <p>スポーン地点で復活できます（持ち物はそのまま残ります）</p>
+      <button id="respawnBtn">リスポーンする</button>
     </div>
 
     <div id="waterTint" style="display:none"></div>
@@ -306,8 +459,59 @@
         <span id="invModeNote" class="small"></span>
         <button id="invClose" class="sub">閉じる</button>
       </div>
-      <div class="small">ブロックを選ぶと、ホットバーの選択中スロットに入ります。リンゴはタップで食べられます。</div>
-      <div id="invGrid"></div>
+      <div class="small">左のレシピを選ぶと右上の2×2に材料が出ます。持ち物のマスをタップすると、下のホットバーの選択中スロットに入ります。食べ物は手に持って「使用」で食べられます。防具もタップでホットバーに入り、手に持って「使用」を押すと装備できます。</div>
+      <div class="invBody">
+        <div class="invLeft">
+          <div class="invCat">レシピ（2×2）</div>
+          <div id="invCraftList" class="recipeList"></div>
+          <div class="invCat">装備（タップで外す）</div>
+          <div id="equipRow" class="equipRow"></div>
+        </div>
+        <div class="invRight">
+          <div class="invCat">クラフト（2×2）<span class="small"> ― 全部のレシピは作業台で</span></div>
+          <div class="craftRight">
+            <div id="invCraftGrid" class="cgrid cgrid2"></div>
+            <div class="craftOutRow"><span class="carrow">→</span><div id="invCraftResult" class="citem big"></div><button id="invCraftDo">作る</button></div>
+            <div id="invCraftName" class="small"></div>
+          </div>
+          <div class="invCat">持ち物</div>
+          <div id="invChips" class="invChips"></div>
+          <div id="invSlots" class="invSlots"></div>
+          <div class="invSpacer"></div>
+          <div class="invCat">ホットバー</div>
+          <div id="invHotbar" class="invSlots"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="craftPanel" style="display:none">
+      <div class="invHead">
+        <h2>クラフト（作業台）</h2>
+        <span id="craftModeNote" class="small"></span>
+        <button id="craftListToggle" class="sub">レシピ：表示</button>
+        <button id="craftClose" class="sub">閉じる</button>
+      </div>
+      <div class="small">左のレシピを選ぶと、右の3×3マスに材料の置き方が表示されます。作ったものはインベントリに入ります。</div>
+      <div class="craftBody">
+        <div id="craftList" class="recipeList"></div>
+        <div class="craftRight">
+          <div id="craftGrid" class="cgrid cgrid3"></div>
+          <div class="craftOutRow"><span class="carrow">→</span><div id="craftResult" class="citem big"></div><button id="craftDo">作る</button></div>
+          <div id="craftSelName" class="small"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="chestPanel" style="display:none">
+      <div class="invHead">
+        <h2>チェスト</h2>
+        <span class="small">中身はマルチで2人共有です</span>
+        <button id="chestClose" class="sub">閉じる</button>
+      </div>
+      <div id="chestGrid" class="chestGrid"></div>
+      <div class="small" style="margin-top:6px">チェストのマスをタップすると、持ち物に戻ります。</div>
+      <div class="invCat">あなたの持ち物（タップでチェストへ入れる）</div>
+      <div id="chestInv" class="invRow"></div>
     </div>
 
     <button id="panelBtn" class="sub">☰ マルチ</button>
@@ -352,10 +556,10 @@
     <div id="help" class="plate">
       PC：クリックでマウス操作開始<br />
       WASD 移動 / Space ジャンプ（2回押しで飛行・クリエ）<br />
-      Shift ダッシュ / 左クリック 掘る / 右クリック 置く<br />
+      Shift ダッシュ / 左クリック 掘る / 右クリック・F 使用（置く／作業台でクラフト／チェストを開く／食べ物を食べる／防具を装備）<br />
       1〜0キー・ホイール・Qでブロック切替<br />
       E：インベントリ / M：モード切替<br />
-      V：視点切替 / T・Enter：チャット
+      V：視点切替（1人称→3人称→3人称・正面） / T・Enter：チャット
     </div>
 
     <div id="hotbar"></div>
@@ -366,7 +570,7 @@
         <div class="tbtn" id="flyUpBtn" style="display:none">上昇</div>
         <div class="tbtn" id="flyDownBtn" style="display:none">下降</div>
         <div class="tbtn" id="sprintBtn">ダッシュ</div>
-        <div class="tbtn" id="placeBtn">置く</div>
+        <div class="tbtn" id="useBtn">使用</div>
         <div class="tbtn" id="breakBtn">掘る</div>
         <div class="tbtn" id="jumpBtn">ジャンプ</div>
       </div>
@@ -437,7 +641,11 @@
     function sndJoin() { blip(523, 0.1, 'sine', 0.06); setTimeout(function () { blip(784, 0.14, 'sine', 0.06); }, 90); }
 
     /* ---------------- テクスチャ（Canvas生成） ---------------- */
-    var TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, LOG_SIDE: 4, LOG_TOP: 5, LEAVES: 6, SAND: 7, PLANKS: 8, BEDROCK: 9, WHITE: 10, SKIN: 11, FACE: 12, BRICK: 13, GLASS: 14, STONEBRICK: 15, COBBLE: 16, SANDSTONE: 17, GLOWSTONE: 18, BOOKSHELF: 19, TNT_SIDE: 20, TNT_TOP: 21, WATER: 22 };
+    var TILE = { GRASS_TOP: 0, GRASS_SIDE: 1, DIRT: 2, STONE: 3, LOG_SIDE: 4, LOG_TOP: 5, LEAVES: 6, SAND: 7, PLANKS: 8, BEDROCK: 9, WHITE: 10, SKIN: 11, FACE: 12, BRICK: 13, GLASS: 14, STONEBRICK: 15, COBBLE: 16, SANDSTONE: 17, GLOWSTONE: 18, BOOKSHELF: 19, TNT_SIDE: 20, TNT_TOP: 21, WATER: 22,
+      COAL_ORE: 33, IRON_ORE: 34, GOLD_ORE: 35, DIAMOND_ORE: 36, REDSTONE_ORE: 37, LAPIS_ORE: 38, GRAVEL: 39, OBSIDIAN: 40, MOSSY: 41,
+      CRAFT_TOP: 42, CRAFT_SIDE: 43, FURNACE_FRONT: 44, FURNACE_SIDE: 45, CHEST: 46, PUMPKIN_SIDE: 47, PUMPKIN_TOP: 48, WOOL: 49,
+      SNOW_TOP: 50, GRASS_SNOW_SIDE: 51, ICE: 52, CACTUS_SIDE: 53, CACTUS_TOP: 54, BED_TOP: 55, BED_SIDE: 56,
+      PIG_FACE: 57, COW_FACE: 58, SHEEP_FACE: 59, ZOMBIE_FACE: 60, MELON_SIDE: 61, BIRCH_LOG_SIDE: 62, TORCH: 63 };
     var atlasCanvas = document.createElement('canvas');
     atlasCanvas.width = 512; atlasCanvas.height = 512;
 
@@ -723,6 +931,248 @@
           else { d[i] = vary(rng, 42, 6); d[i + 1] = vary(rng, 110, 10); d[i + 2] = vary(rng, 205, 12); d[i + 3] = 190; }
         }
       });
+      /* ---- 追加タイル（鉱石・作業台・かまど・モブの顔など） ---- */
+      function stoneBase(d, rng) {
+        var cg = cellGrid(rng);
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var v = cg(x, y);
+          if (v < 0.2) px(d, x, y, vary(rng, 117, 3), vary(rng, 117, 3), vary(rng, 117, 3));
+          else if (v < 0.78) px(d, x, y, vary(rng, 125, 3), vary(rng, 125, 3), vary(rng, 125, 3));
+          else px(d, x, y, vary(rng, 134, 3), vary(rng, 134, 3), vary(rng, 134, 3));
+        }
+      }
+      function oreTile(idx, cols, nBlob) {
+        tileCanvases[idx] = paintTile(idx, function (d, rng) {
+          stoneBase(d, rng);
+          for (var i = 0; i < nBlob; i++) {
+            var bx = 4 + Math.floor(rng() * 52), by = 4 + Math.floor(rng() * 52);
+            var c = cols[Math.floor(rng() * cols.length)];
+            for (var dy = -3; dy <= 3; dy++) for (var dx = -3; dx <= 3; dx++) {
+              if (Math.abs(dx) + Math.abs(dy) <= 3 && rng() < 0.85) px(d, bx + dx, by + dy, vary(rng, c[0], 12), vary(rng, c[1], 12), vary(rng, c[2], 12));
+            }
+          }
+        });
+      }
+      oreTile(TILE.COAL_ORE, [[38, 38, 38], [22, 22, 22]], 6);
+      oreTile(TILE.IRON_ORE, [[216, 175, 147], [196, 148, 118]], 5);
+      oreTile(TILE.GOLD_ORE, [[250, 214, 60], [238, 188, 40]], 5);
+      oreTile(TILE.DIAMOND_ORE, [[110, 235, 225], [70, 205, 210]], 4);
+      oreTile(TILE.REDSTONE_ORE, [[238, 40, 30], [200, 24, 20]], 5);
+      oreTile(TILE.LAPIS_ORE, [[52, 84, 200], [36, 60, 170]], 5);
+      tileCanvases[TILE.GRAVEL] = paintTile(TILE.GRAVEL, function (d, rng) {
+        var cg = cellGrid(rng);
+        var cols = [[128, 124, 120], [104, 98, 94], [150, 138, 122], [88, 84, 82], [140, 126, 108]];
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var c = cols[Math.floor(cg(x, y) * cols.length) % cols.length];
+          px(d, x, y, vary(rng, c[0], 6), vary(rng, c[1], 6), vary(rng, c[2], 6));
+        }
+      });
+      tileCanvases[TILE.OBSIDIAN] = paintTile(TILE.OBSIDIAN, function (d, rng) {
+        var cg = cellGrid(rng);
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var v = cg(x, y);
+          if (v < 0.14) px(d, x, y, vary(rng, 62, 6), vary(rng, 48, 6), vary(rng, 92, 8));
+          else if (v < 0.3) px(d, x, y, vary(rng, 40, 5), vary(rng, 32, 5), vary(rng, 62, 6));
+          else px(d, x, y, vary(rng, 24, 4), vary(rng, 20, 4), vary(rng, 34, 5));
+        }
+      });
+      tileCanvases[TILE.MOSSY] = paintTile(TILE.MOSSY, function (d, rng) {
+        var cell = [];
+        for (var cy = 0; cy < 4; cy++) { cell[cy] = []; for (var cx = 0; cx < 4; cx++) cell[cy][cx] = (rng() - 0.5) * 46; }
+        var cg = cellGrid(rng);
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var lx = x % 16, ly = y % 16;
+          var edge = Math.min(lx, ly, 15 - lx, 15 - ly);
+          var s = cell[Math.floor(y / 16)][Math.floor(x / 16)];
+          if (cg(x, y) < 0.34) px(d, x, y, vary(rng, 74, 8), vary(rng, 118, 9), vary(rng, 48, 6)); // 苔
+          else if (edge < 2) px(d, x, y, 84, 84, 88);
+          else px(d, x, y, clamp(126 + s + edge * 2, 0, 255), clamp(126 + s + edge * 2, 0, 255), clamp(130 + s + edge * 2, 0, 255));
+        }
+      });
+      tileCanvases[TILE.CRAFT_TOP] = paintTile(TILE.CRAFT_TOP, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var grid = (x % 21 === 20) || (y % 21 === 20) || x < 2 || y < 2 || x > 61 || y > 61;
+          if (grid) px(d, x, y, vary(rng, 110, 5), vary(rng, 84, 5), vary(rng, 48, 4));
+          else px(d, x, y, vary(rng, 178, 6), vary(rng, 140, 6), vary(rng, 86, 5));
+        }
+        for (var i = 0; i < 8; i++) px(d, 26 + i, 30, 90, 70, 44); // 工具風の線
+        for (var j = 0; j < 6; j++) px(d, 44, 8 + j, 90, 70, 44);
+      });
+      tileCanvases[TILE.CRAFT_SIDE] = paintTile(TILE.CRAFT_SIDE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var frame = x < 5 || x > 58 || y < 5 || y > 58;
+          var grid = (x === 25 || x === 38 || y === 25 || y === 38) && x >= 12 && x <= 51 && y >= 12 && y <= 51;
+          if (grid) px(d, x, y, 96, 72, 42);
+          else if (frame) px(d, x, y, vary(rng, 146, 6), vary(rng, 112, 6), vary(rng, 64, 5));
+          else px(d, x, y, vary(rng, 172, 6), vary(rng, 134, 6), vary(rng, 80, 5));
+        }
+      });
+      tileCanvases[TILE.FURNACE_SIDE] = paintTile(TILE.FURNACE_SIDE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var seam = (y % 32 === 31) || (x === (Math.floor(y / 32) % 2 ? 31 : 63)) || y < 3 || y > 60;
+          if (seam) px(d, x, y, 78, 78, 82);
+          else px(d, x, y, vary(rng, 118, 6), vary(rng, 118, 6), vary(rng, 122, 6));
+        }
+      });
+      tileCanvases[TILE.FURNACE_FRONT] = paintTile(TILE.FURNACE_FRONT, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var seam = (y % 32 === 31) || y < 3 || y > 60;
+          if (x >= 18 && x <= 45 && y >= 26 && y <= 52) {
+            if (y > 44 && rng() < 0.75) px(d, x, y, vary(rng, 246, 8), vary(rng, 130, 14), vary(rng, 30, 8)); // 炎
+            else px(d, x, y, vary(rng, 26, 4), vary(rng, 22, 4), vary(rng, 22, 4)); // 焚き口
+          } else if (x >= 24 && x <= 39 && y >= 8 && y <= 16) px(d, x, y, 40, 38, 38); // 上の投入口
+          else if (seam) px(d, x, y, 78, 78, 82);
+          else px(d, x, y, vary(rng, 118, 6), vary(rng, 118, 6), vary(rng, 122, 6));
+        }
+      });
+      tileCanvases[TILE.CHEST] = paintTile(TILE.CHEST, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var band = (y >= 26 && y <= 31) || x < 3 || x > 60 || y < 3 || y > 60;
+          var latch = x >= 28 && x <= 35 && y >= 26 && y <= 42;
+          if (latch) px(d, x, y, vary(rng, 150, 6), vary(rng, 150, 6), vary(rng, 154, 6));
+          else if (band) px(d, x, y, vary(rng, 96, 5), vary(rng, 66, 5), vary(rng, 30, 4));
+          else px(d, x, y, vary(rng, 158, 6), vary(rng, 112, 6), vary(rng, 52, 5));
+        }
+      });
+      tileCanvases[TILE.PUMPKIN_SIDE] = paintTile(TILE.PUMPKIN_SIDE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var rib = (x % 13 === 0) || (x % 13 === 1);
+          if (rib) px(d, x, y, vary(rng, 178, 7), vary(rng, 108, 7), vary(rng, 16, 4));
+          else px(d, x, y, vary(rng, 216, 7), vary(rng, 136, 7), vary(rng, 22, 4));
+        }
+      });
+      tileCanvases[TILE.PUMPKIN_TOP] = paintTile(TILE.PUMPKIN_TOP, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var cx = x - 32, cy = y - 32;
+          if (Math.abs(cx) <= 4 && Math.abs(cy) <= 4) px(d, x, y, vary(rng, 96, 6), vary(rng, 110, 6), vary(rng, 40, 5)); // ヘタ
+          else if ((x % 13 === 0) || (x % 13 === 1)) px(d, x, y, vary(rng, 178, 7), vary(rng, 108, 7), vary(rng, 16, 4));
+          else px(d, x, y, vary(rng, 216, 7), vary(rng, 136, 7), vary(rng, 22, 4));
+        }
+      });
+      tileCanvases[TILE.WOOL] = paintTile(TILE.WOOL, function (d, rng) {
+        var cg = cellGrid(rng);
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var v = cg(x, y);
+          if (v < 0.25) px(d, x, y, vary(rng, 216, 4), vary(rng, 216, 4), vary(rng, 214, 4));
+          else if (v < 0.7) px(d, x, y, vary(rng, 234, 3), vary(rng, 234, 3), vary(rng, 232, 3));
+          else px(d, x, y, vary(rng, 246, 2), vary(rng, 246, 2), vary(rng, 244, 2));
+        }
+      });
+      tileCanvases[TILE.SNOW_TOP] = paintTile(TILE.SNOW_TOP, function (d, rng) {
+        var cg = cellGrid(rng);
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var v = cg(x, y);
+          if (v < 0.3) px(d, x, y, vary(rng, 226, 3), vary(rng, 238, 3), vary(rng, 246, 2));
+          else px(d, x, y, vary(rng, 242, 2), vary(rng, 248, 2), vary(rng, 252, 1));
+        }
+      });
+      tileCanvases[TILE.GRASS_SNOW_SIDE] = paintTile(TILE.GRASS_SNOW_SIDE, function (d, rng) {
+        dirtPaint(d, rng);
+        var cg = cellGrid(rng);
+        var depth = [];
+        for (var x = 0; x < 64; x++) depth[x] = 12 + Math.floor(cg(x, 0) * 8);
+        for (var x2 = 0; x2 < 64; x2++) for (var y = 0; y < depth[x2]; y++) {
+          px(d, x2, y, vary(rng, 240, 3), vary(rng, 246, 3), vary(rng, 250, 2));
+        }
+      });
+      tileCanvases[TILE.ICE] = paintTile(TILE.ICE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var i = (y * 64 + x) * 4;
+          var crack = ((x * 2 + y) % 29 === 0) || ((x - y + 64) % 37 === 0);
+          if (crack) { d[i] = 235; d[i + 1] = 248; d[i + 2] = 252; d[i + 3] = 235; }
+          else { d[i] = vary(rng, 168, 6); d[i + 1] = vary(rng, 208, 6); d[i + 2] = vary(rng, 238, 5); d[i + 3] = 205; }
+        }
+      });
+      tileCanvases[TILE.CACTUS_SIDE] = paintTile(TILE.CACTUS_SIDE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var rib = (x % 16 === 0) || (x % 16 === 15);
+          var spine = (x % 16 === 8) && (y % 12 === 6);
+          if (spine) px(d, x, y, 226, 232, 190);
+          else if (rib) px(d, x, y, vary(rng, 44, 4), vary(rng, 104, 5), vary(rng, 40, 4));
+          else px(d, x, y, vary(rng, 58, 4), vary(rng, 132, 5), vary(rng, 52, 4));
+        }
+      });
+      tileCanvases[TILE.CACTUS_TOP] = paintTile(TILE.CACTUS_TOP, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var edge = Math.min(x, y, 63 - x, 63 - y);
+          var cross = (Math.abs(x - 32) <= 2 || Math.abs(y - 32) <= 2);
+          if (edge < 3 || cross) px(d, x, y, vary(rng, 44, 4), vary(rng, 104, 5), vary(rng, 40, 4));
+          else px(d, x, y, vary(rng, 58, 4), vary(rng, 132, 5), vary(rng, 52, 4));
+        }
+      });
+      tileCanvases[TILE.BED_TOP] = paintTile(TILE.BED_TOP, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          if (y < 20) px(d, x, y, vary(rng, 238, 3), vary(rng, 236, 3), vary(rng, 230, 3)); // 枕・シーツ
+          else if (y < 24) px(d, x, y, 200, 196, 188);
+          else px(d, x, y, vary(rng, 178, 6), vary(rng, 44, 5), vary(rng, 40, 5)); // 毛布
+        }
+      });
+      tileCanvases[TILE.BED_SIDE] = paintTile(TILE.BED_SIDE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          if (y < 22) px(d, x, y, vary(rng, 238, 3), vary(rng, 236, 3), vary(rng, 230, 3));
+          else if (y < 44) px(d, x, y, vary(rng, 178, 6), vary(rng, 44, 5), vary(rng, 40, 5));
+          else px(d, x, y, vary(rng, 122, 6), vary(rng, 92, 6), vary(rng, 52, 5)); // 木枠
+        }
+      });
+      tileCanvases[TILE.MELON_SIDE] = paintTile(TILE.MELON_SIDE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var stripe = (x % 11 < 4);
+          if (stripe) px(d, x, y, vary(rng, 52, 4), vary(rng, 116, 5), vary(rng, 30, 3));
+          else px(d, x, y, vary(rng, 130, 6), vary(rng, 178, 6), vary(rng, 52, 4));
+        }
+      });
+      tileCanvases[TILE.BIRCH_LOG_SIDE] = paintTile(TILE.BIRCH_LOG_SIDE, function (d, rng) {
+        var cg = cellGrid(rng);
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var dash = cg(x, y) < 0.13 && (x % 9 < 5);
+          if (dash) px(d, x, y, vary(rng, 52, 5), vary(rng, 50, 5), vary(rng, 48, 5));
+          else px(d, x, y, vary(rng, 226, 4), vary(rng, 224, 4), vary(rng, 214, 4));
+        }
+      });
+      tileCanvases[TILE.PIG_FACE] = paintTile(TILE.PIG_FACE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) px(d, x, y, vary(rng, 238, 5), vary(rng, 158, 6), vary(rng, 162, 6));
+        function r2(x0, y0, w, h, r, g, b) { for (var yy = y0; yy < y0 + h; yy++) for (var xx = x0; xx < x0 + w; xx++) px(d, xx, yy, r, g, b); }
+        r2(14, 24, 8, 8, 40, 30, 30); r2(42, 24, 8, 8, 40, 30, 30); // 目
+        r2(22, 38, 20, 13, 226, 120, 128); // 鼻
+        r2(26, 42, 4, 5, 172, 74, 84); r2(34, 42, 4, 5, 172, 74, 84);
+      });
+      tileCanvases[TILE.COW_FACE] = paintTile(TILE.COW_FACE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var patch = (x > 36 && y < 26) || (x < 14 && y > 30 && y < 48);
+          if (patch) px(d, x, y, vary(rng, 232, 4), vary(rng, 228, 4), vary(rng, 222, 4));
+          else px(d, x, y, vary(rng, 118, 6), vary(rng, 88, 6), vary(rng, 62, 5));
+        }
+        function r2(x0, y0, w, h, r, g, b) { for (var yy = y0; yy < y0 + h; yy++) for (var xx = x0; xx < x0 + w; xx++) px(d, xx, yy, r, g, b); }
+        r2(14, 24, 8, 8, 30, 24, 22); r2(42, 24, 8, 8, 30, 24, 22);
+        r2(18, 42, 28, 16, 216, 164, 156); // 口元
+        r2(24, 48, 4, 5, 150, 96, 92); r2(36, 48, 4, 5, 150, 96, 92);
+        r2(2, 8, 10, 5, 226, 220, 200); r2(52, 8, 10, 5, 226, 220, 200); // 角
+      });
+      tileCanvases[TILE.SHEEP_FACE] = paintTile(TILE.SHEEP_FACE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          if (y < 13) px(d, x, y, vary(rng, 238, 3), vary(rng, 238, 3), vary(rng, 236, 3)); // 頭の毛
+          else px(d, x, y, vary(rng, 96, 5), vary(rng, 88, 5), vary(rng, 84, 5));
+        }
+        function r2(x0, y0, w, h, r, g, b) { for (var yy = y0; yy < y0 + h; yy++) for (var xx = x0; xx < x0 + w; xx++) px(d, xx, yy, r, g, b); }
+        r2(15, 27, 7, 9, 240, 240, 240); r2(42, 27, 7, 9, 240, 240, 240);
+        r2(17, 30, 4, 5, 24, 22, 22); r2(44, 30, 4, 5, 24, 22, 22);
+        r2(28, 48, 8, 3, 60, 54, 52);
+      });
+      tileCanvases[TILE.ZOMBIE_FACE] = paintTile(TILE.ZOMBIE_FACE, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) px(d, x, y, vary(rng, 84, 6), vary(rng, 138, 6), vary(rng, 62, 5));
+        function r2(x0, y0, w, h, r, g, b) { for (var yy = y0; yy < y0 + h; yy++) for (var xx = x0; xx < x0 + w; xx++) px(d, xx, yy, r, g, b); }
+        r2(15, 27, 9, 6, 20, 26, 16); r2(40, 27, 9, 6, 20, 26, 16); // くぼんだ目
+        r2(26, 48, 12, 4, 40, 62, 30); // 口
+      });
+      tileCanvases[TILE.TORCH] = paintTile(TILE.TORCH, function (d, rng) {
+        for (var y = 0; y < 64; y++) for (var x = 0; x < 64; x++) {
+          var i = (y * 64 + x) * 4;
+          if (x >= 27 && x <= 36 && y >= 22) { d[i] = 128; d[i + 1] = 94; d[i + 2] = 52; d[i + 3] = 255; }
+          else if (x >= 24 && x <= 39 && y >= 6 && y < 22) { d[i] = 250; d[i + 1] = 196; d[i + 2] = 70; d[i + 3] = 255; }
+          else if (x >= 28 && x <= 35 && y >= 2 && y < 8) { d[i] = 252; d[i + 1] = 232; d[i + 2] = 140; d[i + 3] = 255; }
+          else { d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0; }
+        }
+      });
       // ヒビ割れ10段階（サバイバル採掘中にブロック表面へ重ねる）
       for (var cst = 0; cst < 10; cst++) {
         tileCanvases[CRACK_TILE0 + cst] = paintTile(CRACK_TILE0 + cst, (function (stage) {
@@ -738,7 +1188,9 @@
 /* ---------------- ワールド ---------------- */
 var W = 96, H = 34, D = 96;
 var WL = 9; // 水面の高さ（これより低い土地は水がたまる）
-var B = { AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, LOG: 4, LEAVES: 5, SAND: 6, PLANKS: 7, BEDROCK: 8, BRICK: 9, GLASS: 10, STONEBRICK: 11, COBBLE: 12, SANDSTONE: 13, GLOWSTONE: 14, BOOKSHELF: 15, TNT: 16, WATER: 17 };
+var B = { AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, LOG: 4, LEAVES: 5, SAND: 6, PLANKS: 7, BEDROCK: 8, BRICK: 9, GLASS: 10, STONEBRICK: 11, COBBLE: 12, SANDSTONE: 13, GLOWSTONE: 14, BOOKSHELF: 15, TNT: 16, WATER: 17,
+  COAL_ORE: 18, IRON_ORE: 19, GOLD_ORE: 20, DIAMOND_ORE: 21, REDSTONE_ORE: 22, LAPIS_ORE: 23, GRAVEL: 24, OBSIDIAN: 25, MOSSY: 26,
+  CRAFT_TABLE: 27, FURNACE: 28, CHEST: 29, PUMPKIN: 30, WOOL: 31, SNOW_GRASS: 32, ICE: 33, CACTUS: 34, BED: 35, MELON: 36, BIRCH_LOG: 37, TORCH: 38 };
 var world = new Uint8Array(W * H * D);
 var spawn = { x: 48.5, y: 24, z: 48.5 };
 function widx(x, y, z) { return (y * D + z) * W + x; }
@@ -749,64 +1201,280 @@ function isSolid(x, y, z) {
   if (y < 0) return true;
   if (!inWorld(x, y, z)) return false;
   var b = world[widx(x, y, z)];
-  return b !== 0 && b !== B.WATER; // 水はすり抜ける（泳げる）
+  return b !== 0 && b !== B.WATER && b !== B.TORCH; // 水と松明はすり抜ける
 }
 function isWaterAt(x, y, z) { return inWorld(x, y, z) && world[widx(x, y, z)] === B.WATER; }
+/* ---- シード付き手続き生成（バリューノイズ） ----
+   ワールドは固定テンプレではなく、シードから地形・バイオーム・
+   鉱石・構造物までを毎回生成する。 */
+var worldSeed = 1337;
+function hash2i(x, z, s) {
+  var n = Math.imul(x, 374761393) ^ Math.imul(z, 668265263) ^ Math.imul(s, 974634211);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+function vnoise(x, z, scale, s) {
+  var gx = x / scale, gz = z / scale;
+  var ix = Math.floor(gx), iz = Math.floor(gz);
+  var fx = gx - ix, fz = gz - iz;
+  var sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+  var a = hash2i(ix, iz, s), b = hash2i(ix + 1, iz, s), c = hash2i(ix, iz + 1, s), d = hash2i(ix + 1, iz + 1, s);
+  return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+}
 function groundH(x, z) {
-  var n = Math.sin(x * 0.16 + 1.3) * Math.cos(z * 0.14 + 0.4) * 2.2
-        + Math.sin(x * 0.05) * Math.cos(z * 0.06) * 3.0
-        + Math.sin((x + z) * 0.021) * 2.0
-        + Math.sin(x * 0.31 + 4.0) * Math.cos(z * 0.27 + 2.0) * 0.9
-        + Math.sin(x * 0.023 + 2.2) * Math.cos(z * 0.031) * 2.4;
-  return clamp(Math.round(12 + n), 4, 24);
+  var s = worldSeed;
+  var base = vnoise(x, z, 34, s) * 7.5 + vnoise(x, z, 13, s + 101) * 3.4 + vnoise(x, z, 5, s + 202) * 1.3;
+  var lake = vnoise(x, z, 26, s + 606);
+  var dep = Math.max(0, 0.46 - lake) * 18; // 低地ノイズの低い場所が窪んで湖・川になる
+  var mnt = vnoise(x, z, 42, s + 303);
+  var ridge = Math.max(0, mnt - 0.60) * 30; // ところどころ山岳
+  return clamp(Math.round(7.5 + base - dep + ridge), 3, 25);
+}
+function biomeAt(x, z) {
+  var temp = vnoise(x, z, 30, worldSeed + 404);
+  var moist = vnoise(x, z, 24, worldSeed + 505);
+  if (temp < 0.34) return 'snow';
+  if (temp > 0.66) return 'desert';
+  return moist > 0.58 ? 'forest' : 'plains';
 }
 function genWorld(seed) {
+  worldSeed = (seed >>> 0) || 1;
   world.fill(0);
-  var rng = mulberry32(seed);
+  if (typeof drops !== 'undefined') drops.length = 0;
+  if (typeof mobs !== 'undefined') mobs.length = 0;
+  var rng = mulberry32(worldSeed ^ 0x9e3779b9);
   var x, y, z;
+  var heights = new Int16Array(W * D);
+  var biomes = new Array(W * D);
+  function hAt(cx, cz) { return heights[cz * W + cx]; }
+  function bAt(cx, cz) { return biomes[cz * W + cx]; }
   for (x = 0; x < W; x++) for (z = 0; z < D; z++) {
     var h = groundH(x, z);
     var cdx = x - W / 2, cdz = z - D / 2;
-    if (cdx * cdx + cdz * cdz < 25 && h < 11) h = 11; // スポーン周りは陸地にする
+    var cd2 = cdx * cdx + cdz * cdz;
+    if (cd2 < 36) h = clamp(h, 11, 15); // スポーン周りは歩きやすい陸地にする
+    var biome = cd2 < 64 ? 'plains' : biomeAt(x, z);
+    heights[z * W + x] = h;
+    biomes[z * W + x] = biome;
     setB(x, 0, z, B.BEDROCK);
     for (y = 1; y < h - 3; y++) setB(x, y, z, B.STONE);
     for (y = Math.max(1, h - 3); y < h; y++) setB(x, y, z, B.DIRT);
-    setB(x, h, z, h <= 9 ? B.SAND : B.GRASS);
-    if (h <= 9) { setB(x, h - 1, z, B.SAND); setB(x, h - 2, z, B.SANDSTONE); }
-    if (h < WL) { for (y = h + 1; y <= WL; y++) setB(x, y, z, B.WATER); } // 低地は池・川っぽい水たまり
-    if (h > 9 && rng() < 0.012) setB(x, h, z, B.COBBLE); // 点在する岩
+    if (h < WL) { // 水底
+      setB(x, h, z, rng() < 0.22 ? B.GRAVEL : B.SAND);
+      setB(x, h - 1, z, B.SAND);
+    } else if (biome === 'desert') {
+      setB(x, h, z, B.SAND); setB(x, h - 1, z, B.SAND); setB(x, h - 2, z, B.SANDSTONE);
+    } else if (biome === 'snow') {
+      setB(x, h, z, B.SNOW_GRASS);
+    } else {
+      setB(x, h, z, B.GRASS);
+    }
+    if (h < WL) {
+      for (y = h + 1; y <= WL; y++) setB(x, y, z, B.WATER);
+      if (biome === 'snow') setB(x, WL, z, B.ICE); // 雪原の池は凍る
+    }
+    // 鉱石（深いほどレア）：石の中に散らす
+    for (y = 2; y < h - 3; y++) {
+      if (getB(x, y, z) !== B.STONE) continue;
+      var r = rng();
+      if (y <= 9 && r < 0.0030) setB(x, y, z, B.DIAMOND_ORE);
+      else if (y <= 15 && r < 0.0056) setB(x, y, z, B.LAPIS_ORE);
+      else if (y <= 10 && r < 0.0088) setB(x, y, z, B.GOLD_ORE);
+      else if (y <= 11 && r < 0.0130) setB(x, y, z, B.REDSTONE_ORE);
+      else if (y <= 17 && r < 0.0210) setB(x, y, z, B.IRON_ORE);
+      else if (y <= 22 && r < 0.0350) setB(x, y, z, B.COAL_ORE);
+      else if (r < 0.0450) setB(x, y, z, B.GRAVEL);
+      else if (y <= 6 && r > 0.9965) setB(x, y, z, B.OBSIDIAN); // 深部の黒曜石ポケット
+    }
   }
-  // 丸石の岩塊
+  // 丸石の岩塊（地表の上に乗せる）
   for (var bi = 0; bi < 16; bi++) {
     var bx0 = 4 + Math.floor(rng() * (W - 8)), bz0 = 4 + Math.floor(rng() * (D - 8));
     if (Math.abs(bx0 - W / 2) < 5 && Math.abs(bz0 - D / 2) < 5) continue;
-    var bh = groundH(bx0, bz0);
-    if (bh <= 9) continue;
+    var bh = hAt(bx0, bz0);
+    if (bh <= WL) continue;
     setB(bx0, bh + 1, bz0, B.COBBLE);
     if (rng() < 0.7) setB(bx0 + 1, bh + 1, bz0, B.COBBLE);
     if (rng() < 0.5) setB(bx0, bh + 2, bz0, B.COBBLE);
     if (rng() < 0.6) setB(bx0, bh + 1, bz0 + 1, B.STONE);
   }
-  // 木（2タイプ）
-  for (var t = 0; t < 56; t++) {
+  // 木（バイオームで樹種と密度が変わる）
+  for (var t = 0; t < 110; t++) {
     var tx = 3 + Math.floor(rng() * (W - 6)), tz = 3 + Math.floor(rng() * (D - 6));
     if (Math.abs(tx - W / 2) < 4 && Math.abs(tz - D / 2) < 4) continue;
-    var th = groundH(tx, tz);
-    if (th <= 9) continue;
-    if (getB(tx, th, tz) !== B.GRASS) continue;
-    var trunk = 3 + Math.floor(rng() * 4);
-    for (y = 1; y <= trunk; y++) setB(tx, th + y, tz, B.LOG);
+    var tb = bAt(tx, tz);
+    if (tb === 'desert') continue;
+    var density = tb === 'forest' ? 0.85 : (tb === 'snow' ? 0.3 : 0.5);
+    if (rng() > density) continue;
+    var th = hAt(tx, tz);
+    if (th <= WL || th > 21) continue;
+    var topB = getB(tx, th, tz);
+    if (topB !== B.GRASS && topB !== B.SNOW_GRASS) continue;
+    var logB = (tb === 'snow' || rng() < 0.22) ? B.BIRCH_LOG : B.LOG;
+    var trunk = 3 + Math.floor(rng() * 3);
+    for (y = 1; y <= trunk; y++) setB(tx, th + y, tz, logB);
     for (var dy = trunk - 1; dy <= trunk + 1; dy++) {
-      var r = dy === trunk + 1 ? 1 : 2;
-      for (var dx = -r; dx <= r; dx++) for (var dz = -r; dz <= r; dz++) {
+      var r2 = dy === trunk + 1 ? 1 : 2;
+      for (var dx = -r2; dx <= r2; dx++) for (var dz = -r2; dz <= r2; dz++) {
         if (dx === 0 && dz === 0 && dy <= trunk) continue;
-        if (Math.abs(dx) === r && Math.abs(dz) === r && rng() < 0.5) continue;
+        if (Math.abs(dx) === r2 && Math.abs(dz) === r2 && rng() < 0.5) continue;
         var lx = tx + dx, ly = th + dy, lz = tz + dz;
         if (inWorld(lx, ly, lz) && getB(lx, ly, lz) === 0) setB(lx, ly, lz, B.LEAVES);
       }
     }
     setB(tx, th + trunk + 2, tz, B.LEAVES);
   }
+  // サボテン（砂漠）
+  for (var ct = 0; ct < 30; ct++) {
+    var cx2 = 2 + Math.floor(rng() * (W - 4)), cz2 = 2 + Math.floor(rng() * (D - 4));
+    if (bAt(cx2, cz2) !== 'desert') continue;
+    var ch = hAt(cx2, cz2);
+    if (ch <= WL || getB(cx2, ch, cz2) !== B.SAND) continue;
+    var chh = 2 + Math.floor(rng() * 2);
+    for (y = 1; y <= chh; y++) setB(cx2, ch + y, cz2, B.CACTUS);
+  }
+  // カボチャ・メロンの小パッチ（平原）
+  for (var pt = 0; pt < 8; pt++) {
+    var px2 = 3 + Math.floor(rng() * (W - 6)), pz2 = 3 + Math.floor(rng() * (D - 6));
+    if (bAt(px2, pz2) !== 'plains' && bAt(px2, pz2) !== 'forest') continue;
+    var ph = hAt(px2, pz2);
+    if (ph <= WL || getB(px2, ph, pz2) !== B.GRASS) continue;
+    setB(px2, ph + 1, pz2, rng() < 0.6 ? B.PUMPKIN : B.MELON);
+    if (rng() < 0.5) setB(px2 + 1, ph + 1, pz2, B.PUMPKIN);
+  }
+
+  /* ---------- 構造物 ---------- */
+  function flattenArea(x0, z0, w, d, topBlock) {
+    // 範囲の平均的な高さに整地し、その高さを返す
+    var sum = 0, n = 0, xx, zz;
+    for (xx = x0; xx < x0 + w; xx++) for (zz = z0; zz < z0 + d; zz++) { sum += hAt(xx, zz); n++; }
+    var base = Math.round(sum / n);
+    for (xx = x0; xx < x0 + w; xx++) for (zz = z0; zz < z0 + d; zz++) {
+      for (var yy = base + 1; yy < H; yy++) setB(xx, yy, zz, 0);
+      for (var yd = 1; yd <= base - 1; yd++) if (getB(xx, yd, zz) === 0) setB(xx, yd, zz, B.DIRT);
+      setB(xx, base, zz, topBlock);
+      heights[zz * W + xx] = base;
+    }
+    return base;
+  }
+  var usedRects = [];
+  function rectFree(x, z, w, d) {
+    for (var i = 0; i < usedRects.length; i++) {
+      var r = usedRects[i];
+      if (x < r.x + r.w + 2 && x + w + 2 > r.x && z < r.z + r.d + 2 && z + d + 2 > r.z) return false;
+    }
+    return true;
+  }
+  function flatSpot(w, d, biomeOk, minDist) {
+    for (var tries = 0; tries < 140; tries++) {
+      var sx = 6 + Math.floor(rng() * (W - w - 12)), sz = 6 + Math.floor(rng() * (D - d - 12));
+      var dcx = sx + w / 2 - W / 2, dcz = sz + d / 2 - D / 2;
+      if (dcx * dcx + dcz * dcz < minDist * minDist) continue;
+      if (!rectFree(sx, sz, w, d)) continue;
+      var mn = 99, mx = -1, ok = true;
+      for (var xx = sx; xx < sx + w && ok; xx++) for (var zz = sz; zz < sz + d; zz++) {
+        if (!biomeOk(bAt(xx, zz))) { ok = false; break; }
+        var hh = hAt(xx, zz);
+        if (hh < mn) mn = hh; if (hh > mx) mx = hh;
+      }
+      if (ok && mx - mn <= 4 && mn > WL) return { x: sx, z: sz };
+    }
+    return null;
+  }
+  function buildHouse(x0, z0, w, d, base) {
+    var xx, zz, yy;
+    for (xx = x0; xx < x0 + w; xx++) for (zz = z0; zz < z0 + d; zz++) setB(xx, base, zz, B.PLANKS);
+    for (yy = base + 1; yy <= base + 3; yy++) {
+      for (xx = x0; xx < x0 + w; xx++) for (zz = z0; zz < z0 + d; zz++) {
+        var edge = xx === x0 || zz === z0 || xx === x0 + w - 1 || zz === z0 + d - 1;
+        if (!edge) continue;
+        var corner = (xx === x0 || xx === x0 + w - 1) && (zz === z0 || zz === z0 + d - 1);
+        setB(xx, yy, zz, corner ? B.LOG : B.PLANKS);
+      }
+    }
+    // 窓（ガラス）と出入口（南側中央・2マス）
+    var midX = x0 + Math.floor(w / 2);
+    setB(midX, base + 1, z0 + d - 1, 0); setB(midX, base + 2, z0 + d - 1, 0);
+    setB(x0, base + 2, z0 + Math.floor(d / 2), B.GLASS);
+    setB(x0 + w - 1, base + 2, z0 + Math.floor(d / 2), B.GLASS);
+    setB(x0 + 1, base + 2, z0, B.GLASS); setB(x0 + w - 2, base + 2, z0, B.GLASS);
+    // 屋根（2段の寄棟風）＋天井の明かり
+    for (xx = x0 - 1; xx < x0 + w + 1; xx++) for (zz = z0 - 1; zz < z0 + d + 1; zz++) setB(xx, base + 4, zz, B.PLANKS);
+    for (xx = x0; xx < x0 + w; xx++) for (zz = z0; zz < z0 + d; zz++) setB(xx, base + 5, zz, B.PLANKS);
+    setB(x0 + Math.floor(w / 2), base + 3, z0 + Math.floor(d / 2), B.GLOWSTONE);
+    // 家具
+    setB(x0 + 1, base + 1, z0 + 1, B.BED);
+    setB(x0 + w - 2, base + 1, z0 + 1, B.CHEST);
+    setB(x0 + w - 2, base + 1, z0 + d - 2, B.CRAFT_TABLE);
+    setB(x0 + 1, base + 1, z0 + d - 2, B.TORCH);
+  }
+  function buildVillage() {
+    var spot = flatSpot(15, 15, function (b) { return b === 'plains' || b === 'forest'; }, 15)
+      || flatSpot(15, 15, function (b) { return b !== 'desert'; }, 12)
+      || flatSpot(15, 15, function () { return true; }, 10);
+    if (!spot) return;
+    usedRects.push({ x: spot.x, z: spot.z, w: 15, d: 15 });
+    var base = flattenArea(spot.x, spot.z, 15, 15, B.GRASS);
+    var vx = spot.x, vz = spot.z;
+    // 砂利の道（十字）
+    for (var i = 0; i < 15; i++) { setB(vx + i, base, vz + 7, B.GRAVEL); setB(vx + 7, base, vz + i, B.GRAVEL); }
+    buildHouse(vx + 1, vz + 1, 5, 5, base);
+    buildHouse(vx + 9, vz + 1, 5, 5, base);
+    buildHouse(vx + 4, vz + 9, 6, 5, base);
+    // 井戸
+    var wx = vx + 10, wz = vz + 10;
+    for (var dx = -1; dx <= 1; dx++) for (var dz = -1; dz <= 1; dz++) {
+      if (dx === 0 && dz === 0) { setB(wx, base, wz, B.WATER); continue; }
+      setB(wx + dx, base + 1, wz + dz, B.COBBLE);
+    }
+    setB(wx - 1, base + 2, wz - 1, B.LOG); setB(wx + 1, base + 2, wz + 1, B.LOG);
+    setB(wx - 1, base + 3, wz - 1, B.PLANKS); setB(wx, base + 3, wz, B.PLANKS); setB(wx + 1, base + 3, wz + 1, B.PLANKS);
+    // 街灯（原木＋グロウストーン）
+    [[vx + 1, vz + 7], [vx + 13, vz + 7], [vx + 7, vz + 1], [vx + 7, vz + 13]].forEach(function (p) {
+      setB(p[0], base + 1, p[1], B.LOG); setB(p[0], base + 2, p[1], B.LOG); setB(p[0], base + 3, p[1], B.GLOWSTONE);
+    });
+  }
+  function buildPyramid() {
+    var spot = flatSpot(11, 11, function (b) { return b === 'desert'; }, 12);
+    if (!spot) return;
+    usedRects.push({ x: spot.x, z: spot.z, w: 11, d: 11 });
+    var base = flattenArea(spot.x, spot.z, 11, 11, B.SAND);
+    var cx = spot.x + 5, cz = spot.z + 5;
+    for (var layer = 0; layer < 5; layer++) {
+      var r = 4 - layer, yy = base + 1 + layer;
+      for (var xx = cx - r; xx <= cx + r; xx++) for (var zz = cz - r; zz <= cz + r; zz++) setB(xx, yy, zz, B.SANDSTONE);
+    }
+    // 内部の小部屋（チェストと松明）
+    for (var ix = cx - 1; ix <= cx + 1; ix++) for (var iz = cz - 1; iz <= cz + 1; iz++) { setB(ix, base + 1, iz, 0); setB(ix, base + 2, iz, 0); }
+    setB(cx, base + 1, cz, B.CHEST);
+    setB(cx - 1, base + 1, cz - 1, B.TORCH);
+    setB(cx, base + 1, cz + 5, 0); setB(cx, base + 2, cz + 5, 0); // 南の入口
+    setB(cx, base + 1, cz + 4, 0); setB(cx, base + 2, cz + 4, 0);
+  }
+  function buildTower() {
+    var spot = flatSpot(7, 7, function (b) { return b === 'plains' || b === 'snow' || b === 'forest'; }, 17);
+    if (!spot) return;
+    usedRects.push({ x: spot.x, z: spot.z, w: 7, d: 7 });
+    var base = flattenArea(spot.x, spot.z, 7, 7, B.GRASS);
+    var x0 = spot.x + 1, z0 = spot.z + 1, th2 = 6;
+    for (var yy = base + 1; yy <= base + th2; yy++) {
+      for (var xx = x0; xx < x0 + 5; xx++) for (var zz = z0; zz < z0 + 5; zz++) {
+        var edge = xx === x0 || zz === z0 || xx === x0 + 4 || zz === z0 + 4;
+        if (!edge) continue;
+        setB(xx, yy, zz, rng() < 0.3 ? B.MOSSY : B.STONEBRICK);
+      }
+    }
+    setB(x0 + 2, base + 1, z0 + 4, 0); setB(x0 + 2, base + 2, z0 + 4, 0); // 入口
+    setB(x0, base + 4, z0 + 2, B.GLASS); setB(x0 + 4, base + 4, z0 + 2, B.GLASS);
+    for (var bx = x0 - 1; bx < x0 + 6; bx++) for (var bz = z0 - 1; bz < z0 + 6; bz++) setB(bx, base + th2 + 1, bz, B.COBBLE);
+    setB(x0 + 2, base + 1, z0 + 2, B.CHEST);
+    setB(x0 + 1, base + 1, z0 + 1, B.TORCH);
+    setB(x0 + 2, base + th2, z0 + 2, B.GLOWSTONE);
+  }
+  buildVillage();
+  buildPyramid();
+  buildTower();
+
   var sh = groundH(W / 2, D / 2);
   for (var sy2 = H - 1; sy2 >= 0; sy2--) { if (getB(W / 2, sy2, D / 2) !== 0) { sh = sy2; break; } }
   spawn = { x: W / 2 + 0.5, y: sh + 1.01, z: D / 2 + 0.5 };
@@ -828,7 +1496,7 @@ function simWakeAll() {
   simSet.clear();
   for (var i = 0; i < world.length; i++) {
     if (world[i] === B.WATER) wlevel[i] = 3;
-    if (world[i] === B.SAND || world[i] === B.WATER) simSet.add(i);
+    if (world[i] === B.SAND || world[i] === B.GRAVEL || world[i] === B.WATER) simSet.add(i);
   }
 }
 function simActiveNow() {
@@ -856,18 +1524,18 @@ setInterval(function () {
     var idx = items[i];
     var bx = idx % W, bz = Math.floor(idx / W) % D, by = Math.floor(idx / (W * D));
     var b = world[idx];
-    if (b === B.SAND) {
+    if (b === B.SAND || b === B.GRAVEL) {
       if (by <= 0) continue;
       var belowS = getB(bx, by - 1, bz);
-      if (belowS === 0 || belowS === B.WATER) {
+      if (belowS === 0 || belowS === B.WATER || belowS === B.TORCH) {
         budget--;
         if (belowS === B.WATER) {
           var wl0 = wlevel[widx(bx, by - 1, bz)] || 3;
           simSetCell(bx, by, bz, B.WATER, wl0);
-          simSetCell(bx, by - 1, bz, B.SAND);
+          simSetCell(bx, by - 1, bz, b);
         } else {
           simSetCell(bx, by, bz, 0);
-          simSetCell(bx, by - 1, bz, B.SAND);
+          simSetCell(bx, by - 1, bz, b);
         }
         changed = true;
       }
@@ -918,6 +1586,27 @@ function tileFor(block, dirY, isTop) {
     case B.BOOKSHELF: return dirY !== 0 ? TILE.PLANKS : TILE.BOOKSHELF;
     case B.TNT: return dirY > 0 ? TILE.TNT_TOP : (dirY < 0 ? TILE.PLANKS : TILE.TNT_SIDE);
     case B.WATER: return TILE.WATER;
+    case B.COAL_ORE: return TILE.COAL_ORE;
+    case B.IRON_ORE: return TILE.IRON_ORE;
+    case B.GOLD_ORE: return TILE.GOLD_ORE;
+    case B.DIAMOND_ORE: return TILE.DIAMOND_ORE;
+    case B.REDSTONE_ORE: return TILE.REDSTONE_ORE;
+    case B.LAPIS_ORE: return TILE.LAPIS_ORE;
+    case B.GRAVEL: return TILE.GRAVEL;
+    case B.OBSIDIAN: return TILE.OBSIDIAN;
+    case B.MOSSY: return TILE.MOSSY;
+    case B.CRAFT_TABLE: return dirY > 0 ? TILE.CRAFT_TOP : (dirY < 0 ? TILE.PLANKS : TILE.CRAFT_SIDE);
+    case B.FURNACE: return dirY !== 0 ? TILE.FURNACE_SIDE : TILE.FURNACE_FRONT;
+    case B.CHEST: return dirY !== 0 ? TILE.PLANKS : TILE.CHEST;
+    case B.PUMPKIN: return dirY > 0 ? TILE.PUMPKIN_TOP : (dirY < 0 ? TILE.PUMPKIN_SIDE : TILE.PUMPKIN_SIDE);
+    case B.WOOL: return TILE.WOOL;
+    case B.SNOW_GRASS: return isTop ? TILE.SNOW_TOP : (dirY < 0 ? TILE.DIRT : TILE.GRASS_SNOW_SIDE);
+    case B.ICE: return TILE.ICE;
+    case B.CACTUS: return dirY !== 0 ? TILE.CACTUS_TOP : TILE.CACTUS_SIDE;
+    case B.BED: return isTop ? TILE.BED_TOP : (dirY < 0 ? TILE.PLANKS : TILE.BED_SIDE);
+    case B.MELON: return TILE.MELON_SIDE;
+    case B.BIRCH_LOG: return dirY !== 0 ? TILE.LOG_TOP : TILE.BIRCH_LOG_SIDE;
+    case B.TORCH: return TILE.TORCH;
   }
   return TILE.WHITE;
 }
@@ -931,6 +1620,17 @@ BLOCK_RGB[B.STONEBRICK] = [0.54, 0.54, 0.56]; BLOCK_RGB[B.COBBLE] = [0.5, 0.5, 0
 BLOCK_RGB[B.SANDSTONE] = [0.85, 0.79, 0.59]; BLOCK_RGB[B.GLOWSTONE] = [0.96, 0.72, 0.3];
 BLOCK_RGB[B.BOOKSHELF] = [0.6, 0.45, 0.3]; BLOCK_RGB[B.TNT] = [0.85, 0.3, 0.2];
 BLOCK_RGB[B.WATER] = [0.25, 0.5, 0.95];
+BLOCK_RGB[B.COAL_ORE] = [0.35, 0.35, 0.35]; BLOCK_RGB[B.IRON_ORE] = [0.62, 0.52, 0.45];
+BLOCK_RGB[B.GOLD_ORE] = [0.72, 0.62, 0.3]; BLOCK_RGB[B.DIAMOND_ORE] = [0.5, 0.75, 0.72];
+BLOCK_RGB[B.REDSTONE_ORE] = [0.62, 0.35, 0.33]; BLOCK_RGB[B.LAPIS_ORE] = [0.4, 0.45, 0.66];
+BLOCK_RGB[B.GRAVEL] = [0.52, 0.5, 0.48]; BLOCK_RGB[B.OBSIDIAN] = [0.12, 0.1, 0.18];
+BLOCK_RGB[B.MOSSY] = [0.42, 0.52, 0.36]; BLOCK_RGB[B.CRAFT_TABLE] = [0.66, 0.51, 0.3];
+BLOCK_RGB[B.FURNACE] = [0.48, 0.48, 0.5]; BLOCK_RGB[B.CHEST] = [0.6, 0.44, 0.24];
+BLOCK_RGB[B.PUMPKIN] = [0.85, 0.54, 0.1]; BLOCK_RGB[B.WOOL] = [0.92, 0.92, 0.9];
+BLOCK_RGB[B.SNOW_GRASS] = [0.9, 0.93, 0.95]; BLOCK_RGB[B.ICE] = [0.68, 0.83, 0.94];
+BLOCK_RGB[B.CACTUS] = [0.25, 0.55, 0.24]; BLOCK_RGB[B.BED] = [0.75, 0.3, 0.28];
+BLOCK_RGB[B.MELON] = [0.5, 0.68, 0.24]; BLOCK_RGB[B.BIRCH_LOG] = [0.88, 0.87, 0.83];
+BLOCK_RGB[B.TORCH] = [0.95, 0.75, 0.3];
 
 /* ---------------- WebGL ---------------- */
 var canvas = $('gl');
@@ -951,10 +1651,10 @@ var VS = [
 ].join('\n');
 var FS = [
   'precision mediump float;',
-  'uniform sampler2D uTex; uniform vec3 uFog; uniform vec2 uFogRange;',
+  'uniform sampler2D uTex; uniform vec3 uFog; uniform vec2 uFogRange; uniform float uDay;',
   'varying vec2 vUV; varying vec4 vColor; varying float vShade; varying float vDist;',
   'void main(){ vec4 t = texture2D(uTex, vUV);',
-  ' vec3 c = t.rgb * vColor.rgb * vShade;',
+  ' vec3 c = t.rgb * vColor.rgb * vShade * uDay;',
   ' float f = smoothstep(uFogRange.x, uFogRange.y, vDist);',
   ' c = mix(c, uFog, f);',
   ' gl_FragColor = vec4(c, t.a * vColor.a); }'
@@ -980,8 +1680,10 @@ var U = {
   mvp: gl.getUniformLocation(prog, 'uMVP'),
   tex: gl.getUniformLocation(prog, 'uTex'),
   fog: gl.getUniformLocation(prog, 'uFog'),
-  fogRange: gl.getUniformLocation(prog, 'uFogRange')
+  fogRange: gl.getUniformLocation(prog, 'uFogRange'),
+  day: gl.getUniformLocation(prog, 'uDay')
 };
+gl.uniform1f(U.day, 1.0);
 gl.getExtension('OES_element_index_uint');
 var tex = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1122,6 +1824,30 @@ GeoBuilder.prototype.box = function (cx, cy, cz, w, h, d, rotX, rotY, faceSpec) 
     this.quad(cs, uvR, rgb, spec.alpha !== undefined ? spec.alpha : 1, face.shade * (spec.shadeMul || 1));
   }
 };
+/* 支点（上面中央）を軸に回転するボックス：手足を関節から振るために使う。
+   ローカルYは -h..0（支点から下にぶら下がる形）になる */
+GeoBuilder.prototype.boxP = function (cx, cy, cz, w, h, d, rotX, rotY, faceSpec) {
+  var cosY = Math.cos(rotY), sinY = Math.sin(rotY), cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+  function tf(lx, ly, lz) {
+    var y1 = ly * cosX - lz * sinX, z1 = ly * sinX + lz * cosX;
+    var x2 = lx * cosY + z1 * sinY, z2 = -lx * sinY + z1 * cosY;
+    return [cx + x2, cy + y1, cz + z2];
+  }
+  var hw = w / 2, hd = d / 2;
+  for (var f = 0; f < 6; f++) {
+    var face = FACES[f], spec = faceSpec[f];
+    var cs = [];
+    for (var i = 0; i < 4; i++) {
+      var c = face.corners[i];
+      var lx = (c[0] - 0.5) * 2 * hw, ly = (c[1] - 1) * h, lz = (c[2] - 0.5) * 2 * hd;
+      var p = tf(lx, ly, lz);
+      cs.push([p[0], p[1], p[2], c[3], c[4]]);
+    }
+    var uvR = tileUV(spec.tile !== undefined ? spec.tile : TILE.WHITE);
+    var rgb = spec.rgb || [1, 1, 1];
+    this.quad(cs, uvR, rgb, spec.alpha !== undefined ? spec.alpha : 1, face.shade * (spec.shadeMul || 1));
+  }
+};
 function meshFromBuilder(g) {
   var buf = new Float32Array(g.n * 12), i, v;
   for (i = 0; i < g.n; i++) {
@@ -1144,7 +1870,7 @@ var glassMesh = null;
 var shadowsOn = true; // 影モッド（AO＋落ち影）ON/OFF
 var viewFar = 220;
 var fogNear = 40, fogFar = 120;
-function aoOcc(x, y, z) { var b = getB(x, y, z); return (b !== 0 && b !== B.GLASS) ? 1 : 0; }
+function aoOcc(x, y, z) { var b = getB(x, y, z); return (b !== 0 && b !== B.GLASS && b !== B.TORCH) ? 1 : 0; }
 function rebuildWorld() {
   var g = new GeoBuilder();
   var gg = new GeoBuilder();
@@ -1153,15 +1879,23 @@ function rebuildWorld() {
   for (y = 0; y < H; y++) for (z = 0; z < D; z++) for (x = 0; x < W; x++) {
     var b = world[widx(x, y, z)];
     if (!b) continue;
+    if (b === B.TORCH) {
+      // 松明は立方体ではなく細い棒＋明るい先端として描く
+      var tSpec = [{ rgb: [0.5, 0.36, 0.2] }, { rgb: [0.5, 0.36, 0.2] }, { rgb: [1.0, 0.8, 0.3], shadeMul: 1.9 }, { rgb: [0.45, 0.32, 0.18] }, { rgb: [0.5, 0.36, 0.2] }, { rgb: [0.5, 0.36, 0.2] }];
+      g.box(x + 0.5, y, z + 0.5, 0.15, 0.62, 0.15, 0, 0, tSpec);
+      continue;
+    }
     var isGlass = (b === B.GLASS);
     var isWaterB = (b === B.WATER);
-    var isTrans = isGlass || isWaterB;
+    var isIce = (b === B.ICE);
+    var isTrans = isGlass || isWaterB || isIce;
     for (f = 0; f < 6; f++) {
       var face = FACES[f], d = face.dir;
       var nb = getB(x + d[0], y + d[1], z + d[2]);
-      if (isWaterB) { if (nb !== 0 && nb !== B.GLASS) continue; }
-      else if (isGlass) { if (nb !== 0) continue; }
-      else if (nb !== 0 && nb !== B.GLASS && nb !== B.WATER) continue;
+      if (isWaterB) { if (nb !== 0 && nb !== B.GLASS && nb !== B.ICE && nb !== B.TORCH) continue; }
+      else if (isGlass) { if (nb !== 0 && nb !== B.TORCH) continue; }
+      else if (isIce) { if (nb !== 0 && nb !== B.GLASS && nb !== B.WATER && nb !== B.TORCH) continue; }
+      else if (nb !== 0 && nb !== B.GLASS && nb !== B.WATER && nb !== B.ICE && nb !== B.TORCH) continue;
       var tile = tileFor(b, d[1], d[1] > 0);
       var uvR = tileUV(tile);
       var baseShade = face.shade;
@@ -1195,7 +1929,7 @@ function rebuildWorld() {
           var c = face.corners[i];
           cs.push([x + c[0], y + c[1], z + c[2], c[3], c[4]]);
         }
-        target.quad(cs, uvR, [1, 1, 1], isTrans ? (isWaterB ? 0.8 : 0.55) : 1, baseShade);
+        target.quad(cs, uvR, [1, 1, 1], isTrans ? (isWaterB ? 0.8 : (isIce ? 0.85 : 0.55)) : 1, baseShade);
       }
     }
   }
@@ -1273,31 +2007,94 @@ function stepParticles(dt) {
 function charSpec(rgbArr) {
   return rgbArr.map(function (rgb) { return { rgb: rgb }; });
 }
+/* スキン（肌・髪・服・ズボンの色プリセット。設定で選べて、マルチでは相手にも送られる） */
+var SKIN_TONES = [[0.96, 0.78, 0.58], [0.85, 0.64, 0.42], [0.62, 0.43, 0.27], [0.45, 0.30, 0.19]];
+var SKIN_HAIRS = [[0.13, 0.09, 0.06], [0.33, 0.22, 0.13], [0.55, 0.36, 0.18], [0.85, 0.65, 0.3], [0.62, 0.22, 0.14], [0.2, 0.32, 0.7], [0.25, 0.55, 0.28], [0.92, 0.5, 0.65], [0.9, 0.9, 0.9]];
+var SKIN_SHIRTS = [[0.16, 0.55, 0.6], [0.75, 0.2, 0.18], [0.2, 0.35, 0.75], [0.3, 0.6, 0.25], [0.9, 0.75, 0.2], [0.5, 0.3, 0.7], [0.9, 0.5, 0.15], [0.92, 0.92, 0.92], [0.15, 0.15, 0.15], [0.92, 0.5, 0.65]];
+var SKIN_PANTS = [[0.25, 0.28, 0.62], [0.15, 0.15, 0.15], [0.4, 0.28, 0.16], [0.5, 0.5, 0.52], [0.25, 0.45, 0.3], [0.6, 0.2, 0.2]];
+var SKIN_DEFAULT = { tone: 1, hair: 1, shirt: 0, pants: 0 };
+var mySkin = { tone: 1, hair: 1, shirt: 0, pants: 0 };
+function skinColors(s) {
+  s = s || SKIN_DEFAULT;
+  function pick(arr, i, dflt) { return arr[i] || arr[dflt]; }
+  return {
+    tone: pick(SKIN_TONES, s.tone, SKIN_DEFAULT.tone),
+    hair: pick(SKIN_HAIRS, s.hair, SKIN_DEFAULT.hair),
+    shirt: pick(SKIN_SHIRTS, s.shirt, SKIN_DEFAULT.shirt),
+    pants: pick(SKIN_PANTS, s.pants, SKIN_DEFAULT.pants)
+  };
+}
+/* プレイヤーの人型モデル（全高1.8：脚0.68＋胴0.67＋頭0.45）
+   手足は関節（股・肩）を支点に boxP で振るので、歩行中も外れたりズレたりしない。
+   box() は「底面の中心」が基準なので、各パーツは底面座標で置く。 */
 function buildCharacter(g, p, phase) {
-  var swing = Math.sin(phase) * 0.62;
-  var skin = [0.85, 0.64, 0.42], shirt = [0.16, 0.55, 0.6], pants = [0.25, 0.28, 0.62], shoe = [0.3, 0.25, 0.22];
+  var swing = Math.sin(phase) * 0.55;
+  var sc = skinColors(p.skin);
+  var tone = sc.tone, hairC = sc.hair, shirt = sc.shirt, pants = sc.pants, shoe = [0.3, 0.25, 0.22];
   var x = p.x, y = p.y, z = p.z, yaw = p.yaw || 0;
-  function limb(cx, cy, cz, w, h, d, rotX, spec) { g.box(cx, cy, cz, w, h, d, rotX, yaw, spec); }
   var rgtX = Math.cos(yaw), rgtZ = -Math.sin(yaw);
-  // 脚
-  limb(x + rgtX * 0.11, y + 0.78, z + rgtZ * 0.11, 0.24, 0.78, 0.26, swing, charSpec([pants, pants, shoe, pants, pants, pants]));
-  limb(x - rgtX * 0.11, y + 0.78, z - rgtZ * 0.11, 0.24, 0.78, 0.26, -swing, charSpec([pants, pants, shoe, pants, pants, pants]));
-  // 腕（付け根 y+1.5）
-  limb(x + rgtX * 0.36, y + 1.52, z + rgtZ * 0.36, 0.2, 0.72, 0.22, -swing, charSpec([shirt, shirt, skin, shirt, shirt, shirt]));
-  limb(x - rgtX * 0.36, y + 1.52, z - rgtZ * 0.36, 0.2, 0.72, 0.22, swing, charSpec([shirt, shirt, skin, shirt, shirt, shirt]));
-  // 胴体
-  g.box(x, y + 0.78, z, 0.56, 0.74, 0.3, 0, yaw, charSpec([shirt, shirt, shirt, shirt, shirt, shirt]));
-  // 頭（前面=-Z面に顔。キャラの正面はプレイヤーの視線方向と一致）
-  var headSpec = [{ tile: TILE.SKIN }, { tile: TILE.SKIN }, { tile: TILE.SKIN }, { tile: TILE.SKIN }, { tile: TILE.FACE }, { tile: TILE.SKIN }];
-  g.box(x, y + 1.52, z, 0.5, 0.5, 0.5, 0, yaw, headSpec);
+  var fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
+  var legH = 0.68, torsoH = 0.67, headH = 0.45;
+  var hipY = y + legH;                 // 股関節の高さ
+  var shoulderY = y + legH + torsoH;   // 肩の高さ（胴体の上面）
+  var headBase = y + legH + torsoH;    // 頭の底面
+  var eq = p.equip || null;            // {head,chest,legs,feet} 装備中アイテムID
+  function armorRgb(id) { var d = id && ITEM_DEFS[id]; return (d && d.armor) ? d.armor.rgb : null; }
+  function spec6(rgb) { return charSpec([rgb, rgb, rgb, rgb, rgb, rgb]); }
+  var legSpec = charSpec([pants, pants, shoe, pants, pants, pants]);   // 底面=靴
+  var armSpec = charSpec([shirt, shirt, tone, shirt, shirt, shirt]);   // 底面=手（肌色）
+  // 脚：左右2本、股関節を支点に前後へ振る
+  g.boxP(x + rgtX * 0.11, hipY, z + rgtZ * 0.11, 0.24, legH, 0.26, swing, yaw, legSpec);
+  g.boxP(x - rgtX * 0.11, hipY, z - rgtZ * 0.11, 0.24, legH, 0.26, -swing, yaw, legSpec);
+  // 防具：レギンス（脚の上部を覆う）
+  var legsRgb = eq ? armorRgb(eq.legs) : null;
+  if (legsRgb) {
+    var lsp = spec6(legsRgb);
+    g.boxP(x + rgtX * 0.11, hipY, z + rgtZ * 0.11, 0.29, legH * 0.66, 0.31, swing, yaw, lsp);
+    g.boxP(x - rgtX * 0.11, hipY, z - rgtZ * 0.11, 0.29, legH * 0.66, 0.31, -swing, yaw, lsp);
+  }
+  // 防具：ブーツ（足首の位置に合わせて脚と一緒に振る）
+  var feetRgb = eq ? armorRgb(eq.feet) : null;
+  if (feetRgb) {
+    var fsp = spec6(feetRgb), bl = legH - 0.26;
+    g.boxP(x + rgtX * 0.11 + fwdX * bl * Math.sin(swing), hipY - bl * Math.cos(swing), z + rgtZ * 0.11 + fwdZ * bl * Math.sin(swing), 0.29, 0.28, 0.31, swing, yaw, fsp);
+    g.boxP(x - rgtX * 0.11 + fwdX * bl * Math.sin(-swing), hipY - bl * Math.cos(-swing), z - rgtZ * 0.11 + fwdZ * bl * Math.sin(-swing), 0.29, 0.28, 0.31, -swing, yaw, fsp);
+  }
+  // 腕：胴体の側面に接合し、肩を支点に脚と逆位相で振る
+  g.boxP(x + rgtX * 0.37, shoulderY, z + rgtZ * 0.37, 0.2, 0.62, 0.22, -swing, yaw, armSpec);
+  g.boxP(x - rgtX * 0.37, shoulderY, z - rgtZ * 0.37, 0.2, 0.62, 0.22, swing, yaw, armSpec);
+  // 胴体：脚の上に底面を合わせて置く
+  g.box(x, y + legH, z, 0.56, torsoH, 0.3, 0, yaw, spec6(shirt));
+  // 防具：チェストプレート（胴と腕の上部を覆う）
+  var chestRgb = eq ? armorRgb(eq.chest) : null;
+  if (chestRgb) {
+    var csp = spec6(chestRgb);
+    g.box(x, y + legH - 0.01, z, 0.62, torsoH + 0.02, 0.37, 0, yaw, csp);
+    g.boxP(x + rgtX * 0.37, shoulderY, z + rgtZ * 0.37, 0.25, 0.34, 0.27, -swing, yaw, csp);
+    g.boxP(x - rgtX * 0.37, shoulderY, z - rgtZ * 0.37, 0.25, 0.34, 0.27, swing, yaw, csp);
+  }
+  // 頭：肌色の箱＋髪（上の板）＋顔パーツ（目・口を前面に貼る）
+  g.box(x, headBase, z, 0.5, headH, 0.5, 0, yaw, spec6(tone));
+  g.box(x, headBase + 0.24, z, 0.54, 0.21, 0.54, 0, yaw, spec6(hairC));
+  function faceBit(offR, offF, cy, w, h, d, rgb) {
+    g.box(x + rgtX * offR + fwdX * offF, cy, z + rgtZ * offR + fwdZ * offF, w, h, d, 0, yaw, spec6(rgb));
+  }
+  var eyeC = [0.16, 0.13, 0.11];
+  faceBit(0.11, 0.26, headBase + 0.13, 0.08, 0.09, 0.03, eyeC);
+  faceBit(-0.11, 0.26, headBase + 0.13, 0.08, 0.09, 0.03, eyeC);
+  faceBit(0, 0.26, headBase + 0.04, 0.14, 0.035, 0.03, [0.59, 0.38, 0.27]);
+  // 防具：ヘルメット（顔を残して頭の上部を覆う）
+  var headRgb = eq ? armorRgb(eq.head) : null;
+  if (headRgb) g.box(x, headBase + 0.22, z, 0.58, 0.26, 0.58, 0, yaw, spec6(headRgb));
 }
 
 /* ---------------- プレイヤー物理 ---------------- */
-var cameraMode = 0; // 0=一人称 1=三人称
+var cameraMode = 0; // 0=一人称 1=三人称（後ろ） 2=三人称（正面）
 var player = {
   x: spawn.x, y: spawn.y, z: spawn.z,
   vy: 0, yaw: Math.PI * 0.75, pitch: -0.18, onGround: false,
-  hp: 20, hunger: 20, fallDist: 0, coyote: 0, inWater: false, sprinting: false
+  hp: 20, hunger: 20, fallDist: 0, coyote: 0, inWater: false, sprinting: false,
+  dead: false, hurtT: 0
 };
 function collides(px, py, pz) {
   var hw = 0.3;
@@ -1330,9 +2127,11 @@ var keys = {};
 var joyVec = { x: 0, y: 0 };
 var jumpHeld = false;
 function stepPlayer(dt) {
+  if (player.hurtT > 0) player.hurtT -= dt;
+  if (player.dead) return false; // 死亡中は動けない（リスポーンボタンで復活）
   var f = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0) - joyVec.y;
   var s = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) + joyVec.x;
-  if (invOpen) { f = 0; s = 0; }
+  if (invOpen || craftOpen) { f = 0; s = 0; }
   var len = Math.hypot(f, s);
   if (len > 1) { f /= len; s /= len; }
   if (jumpBuffer > 0) jumpBuffer -= dt;
@@ -1394,8 +2193,11 @@ function stepPlayer(dt) {
       player.vy = 8.6; player.onGround = false; player.coyote = 0; jumpBuffer = 0;
     }
   }
-  // 落下リスポーン
-  if (player.y < -6) { player.x = spawn.x; player.y = spawn.y + 2; player.z = spawn.z; player.vy = 0; player.fallDist = 0; }
+  // ワールドから落下したら死亡扱い（サバイバル）。クリエイティブはそのままスポーンへ戻す
+  if (player.y < -6) {
+    if (gameMode === 'survival') { player.hp = 0; updateSurvUI(); diePlayer(); }
+    else { player.x = spawn.x; player.y = spawn.y + 2; player.z = spawn.z; player.vy = 0; player.fallDist = 0; }
+  }
   var moving = Math.hypot(vx, vz) > 0.4 && (player.onGround || inWaterNow || flying);
   return moving;
 }
@@ -1423,6 +2225,24 @@ function raycast() {
   return null;
 }
 
+/* 「使用」アクション：作業台を向いているときはクラフト画面、チェストを向いているときは
+   チェスト画面を開く。それ以外のときは従来どおり置く／食べる（doPlace）に進む */
+function tryUseInteract() {
+  if (player.dead) return true;
+  var hit = raycast();
+  if (hit && getB(hit.x, hit.y, hit.z) === B.CRAFT_TABLE) {
+    toggleCraft(true);
+    blip(660, 0.07, 'sine', 0.05);
+    return true;
+  }
+  if (hit && getB(hit.x, hit.y, hit.z) === B.CHEST) {
+    toggleChest(true, hit.x, hit.y, hit.z);
+    blip(520, 0.07, 'sine', 0.05);
+    return true;
+  }
+  return false;
+}
+
 /* 掘る・置く（長押し対応／サバイバルは硬さで時間がかかる）
    長押し状態は入力元ごとに分けて持つ：
    - マウス由来はポインターロック喪失時にだけ安全解除する
@@ -1430,8 +2250,9 @@ function raycast() {
    （以前は「ロックされていない＝解除」を一律に適用していたため、
      ロックが常時OFFのタッチ環境でサバイバルの採掘進捗が
      400msごとにリセットされ、ブロックが壊せなくなっていた） */
-var selected = B.GRASS;
+var selected = 0; // 最初は素手（ホットバーは空から始める）
 var netSendBlock = null; // part3で設定
+var netSendChest = null; // チェストの中身の同期用（ネット側で設定）
 var breakHeldMouse = false, breakHeldTouch = false;
 var placeHeldMouse = false, placeHeldTouch = false;
 function isBreakHeld() { return breakHeldMouse || breakHeldTouch; }
@@ -1442,21 +2263,35 @@ HARDNESS[B.GRASS] = 0.35; HARDNESS[B.DIRT] = 0.3; HARDNESS[B.SAND] = 0.3; HARDNE
 HARDNESS[B.LOG] = 0.9; HARDNESS[B.PLANKS] = 0.9; HARDNESS[B.BOOKSHELF] = 0.9;
 HARDNESS[B.STONE] = 1.6; HARDNESS[B.COBBLE] = 1.8; HARDNESS[B.STONEBRICK] = 1.8; HARDNESS[B.BRICK] = 1.8;
 HARDNESS[B.SANDSTONE] = 1.2; HARDNESS[B.GLASS] = 0.3; HARDNESS[B.GLOWSTONE] = 0.5; HARDNESS[B.TNT] = 0.15;
+HARDNESS[B.GRAVEL] = 0.3; HARDNESS[B.MOSSY] = 1.8; HARDNESS[B.OBSIDIAN] = 6.0;
+HARDNESS[B.COAL_ORE] = 1.8; HARDNESS[B.IRON_ORE] = 2.2; HARDNESS[B.GOLD_ORE] = 2.2;
+HARDNESS[B.DIAMOND_ORE] = 2.6; HARDNESS[B.REDSTONE_ORE] = 2.2; HARDNESS[B.LAPIS_ORE] = 2.2;
+HARDNESS[B.CRAFT_TABLE] = 0.9; HARDNESS[B.FURNACE] = 1.8; HARDNESS[B.CHEST] = 0.9;
+HARDNESS[B.PUMPKIN] = 0.6; HARDNESS[B.MELON] = 0.6; HARDNESS[B.WOOL] = 0.25;
+HARDNESS[B.SNOW_GRASS] = 0.35; HARDNESS[B.ICE] = 0.35; HARDNESS[B.CACTUS] = 0.25;
+HARDNESS[B.BED] = 0.4; HARDNESS[B.BIRCH_LOG] = 0.9; HARDNESS[B.TORCH] = 0.05;
 HARDNESS[B.BEDROCK] = Infinity;
 function performBreak(x, y, z) {
   var b = getB(x, y, z);
   if (b === 0 || b === B.BEDROCK || b === B.WATER) return;
   setB(x, y, z, 0);
   afterBlockChanged(x, y, z, 0);
+  if (b === B.CHEST) onChestBroken(x, y, z); // 中身をこぼして共有データを消す
   rebuildWorld();
   spawnParticles(x, y, z, b);
   sndBreak();
-  if (gameMode === 'survival') addDrop(b);
+  // アイテムドロップ：壊したブロックはその場にアイテムとして落ち、近づくと拾える。
+  // クリエイティブでは本家と同じくドロップしない（サバイバルだけ）
+  if (gameMode === 'survival') {
+    var dl = dropForBlock(b);
+    for (var di = 0; di < dl.length; di++) spawnDropItem(dl[di].item, dl[di].n, x + 0.5, y + 0.5, z + 0.5);
+  }
   if (netSendBlock) netSendBlock(x, y, z, 0);
 }
 /* クリエイティブ：押した瞬間に即破壊（pointerdownから直接呼ぶ。
    フレーム側のポーリングだけだと短いタップがフレーム間に落ちて無反応になる） */
 function instantBreakTry() {
+  if (attackMobTry()) { attackCd = 0.38; return; } // モブが近ければそちらを攻撃
   if (gameMode !== 'creative') return;
   var hit = raycast();
   if (!hit) return;
@@ -1468,6 +2303,8 @@ function instantBreakTry() {
 function mineUpdate(dt) {
   var gauge = $('mineGauge');
   if (mineCd > 0) mineCd -= dt;
+  // モブへの攻撃をブロック採掘より優先（剣を持てば強い）
+  if (attackCd <= 0 && attackMobTry()) { attackCd = 0.38; mineTarget = null; mineProg = 0; if (gauge) gauge.style.display = 'none'; return; }
   var hit = raycast();
   if (!hit) {
     // 視線が一瞬外れただけでは進捗を消さない（0.25秒の猶予つきポーズ）
@@ -1487,7 +2324,7 @@ function mineUpdate(dt) {
   // サバイバル：同じブロックを狙い続ける間だけ進捗がたまる（ヒビ割れ表示と連動）
   var key = hit.x + ',' + hit.y + ',' + hit.z;
   if (!mineTarget || mineTarget.key !== key) {
-    mineTarget = { key: key, x: hit.x, y: hit.y, z: hit.z, need: HARDNESS[b] || 0.8 };
+    mineTarget = { key: key, x: hit.x, y: hit.y, z: hit.z, need: (HARDNESS[b] || 0.8) / toolMulFor(b) };
     mineProg = 0;
   }
   mineProg += dt;
@@ -1500,6 +2337,16 @@ function mineUpdate(dt) {
   }
 }
 function doPlace() {
+  var def = ITEM_DEFS[selected];
+  if (def && def.food) { eatItem(selected); return; } // 食べ物を持っているときは食べる
+  if (def && def.armor) { // 防具を持っているときは装備する（本家と同じ：ホットバーで持って「使用」）
+    var beforeEq = equip[def.armor.slot];
+    equipItem(selected);
+    if (equip[def.armor.slot] === selected && beforeEq !== selected) chatSys(def.name + 'を装備した');
+    return;
+  }
+  if (!def || !def.block) return; // 道具・素手では置けない
+  var placeBlock = def.block;
   var hit = raycast();
   if (!hit) return;
   var tx = hit.x + hit.nx, ty = hit.y + hit.ny, tz = hit.z + hit.nz;
@@ -1507,18 +2354,18 @@ function doPlace() {
   var cur = getB(tx, ty, tz);
   if (cur !== 0 && cur !== B.WATER) return; // 水の中には置ける
   if (gameMode === 'survival' && (invCounts[selected] | 0) <= 0) { toast('そのブロックを持っていない', 1200); return; }
-  // 自分の体と重なる場所には置かない（水は除く）
-  if (selected !== B.WATER) {
+  // 自分の体と重なる場所には置かない（水と松明は除く）
+  if (placeBlock !== B.WATER && placeBlock !== B.TORCH) {
     var hw = 0.3;
     if (tx + 1 > player.x - hw && tx < player.x + hw && tz + 1 > player.z - hw && tz < player.z + hw &&
         ty + 1 > player.y && ty < player.y + 1.8) return;
   }
-  setB(tx, ty, tz, selected);
-  afterBlockChanged(tx, ty, tz, selected);
+  setB(tx, ty, tz, placeBlock);
+  afterBlockChanged(tx, ty, tz, placeBlock);
   rebuildWorld();
   sndPlace();
   if (gameMode === 'survival') { invCounts[selected] = (invCounts[selected] | 0) - 1; updateCounts(); }
-  if (netSendBlock) netSendBlock(tx, ty, tz, selected);
+  if (netSendBlock) netSendBlock(tx, ty, tz, placeBlock);
 }
 
 /* ---------------- 入力 ---------------- */
@@ -1545,7 +2392,11 @@ var mouseDown = { left: false, right: false };
 document.addEventListener('mousedown', function (e) {
   if (!locked) return;
   if (e.button === 0) { mouseDown.left = true; breakHeldMouse = true; instantBreakTry(); }
-  if (e.button === 2) { mouseDown.right = true; placeHeldMouse = true; placeAcc = 0; doPlace(); }
+  if (e.button === 2) {
+    mouseDown.right = true;
+    if (tryUseInteract()) { placeHeldMouse = false; } // 作業台なら置かずにクラフトを開く
+    else { placeHeldMouse = true; placeAcc = 0; doPlace(); }
+  }
 });
 document.addEventListener('mouseup', function (e) {
   if (e.button === 0) { mouseDown.left = false; breakHeldMouse = false; }
@@ -1565,11 +2416,14 @@ function typingNow() {
   return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
 }
 function toggleView() {
-  cameraMode = cameraMode === 1 ? 0 : 1;
+  // 0=一人称 → 1=三人称（後ろ） → 2=三人称（正面・顔が見える）→ 0…
+  cameraMode = (cameraMode + 1) % 3;
+  var labels = ['視点：1人称', '視点：3人称', '視点：3人称・正面'];
+  var toasts = ['一人称視点', '三人称視点（後ろから）', '三人称視点（正面から・顔が見えます）'];
   var btn = $('viewBtn');
-  if (btn) btn.textContent = cameraMode === 1 ? '視点：3人称' : '視点：1人称';
-  $('cross').style.display = cameraMode === 1 ? 'none' : '';
-  toast(cameraMode === 1 ? '三人称視点' : '一人称視点', 1200);
+  if (btn) btn.textContent = labels[cameraMode];
+  $('cross').style.display = cameraMode === 0 ? '' : 'none';
+  toast(toasts[cameraMode], 1200);
 }
 document.addEventListener('keydown', function (e) {
   if (typingNow()) return;
@@ -1583,12 +2437,13 @@ document.addEventListener('keydown', function (e) {
       lastSpaceTap = nowKp;
     }
   }
-  var num = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].indexOf(e.code);
+  var num = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].indexOf(e.code);
   if (num >= 0) selectSlot(num);
   if (e.code === 'KeyQ') selectSlot(curSlot - 1);
   if (e.code === 'KeyE') toggleInv();
+  if (e.code === 'KeyF') { if (!tryUseInteract()) doPlace(); } // 使用キー
   if (e.code === 'KeyM') toggleMode();
-  if (e.code === 'Escape') toggleInv(false);
+  if (e.code === 'Escape') { toggleInv(false); toggleCraft(false); toggleChest(false); }
   if (e.code === 'KeyV') toggleView();
   if (e.code === 'KeyT' || e.code === 'Enter') {
     e.preventDefault();
@@ -1670,50 +2525,262 @@ function bindHold(id, on, off) {
 }
 bindHold('jumpBtn', function () { ensureAudio(); jumpHeld = true; jumpBuffer = 0.15; tapJump(); }, function () { jumpHeld = false; });
 bindHold('breakBtn', function () { ensureAudio(); breakHeldTouch = true; instantBreakTry(); }, function () { breakHeldTouch = false; });
-bindHold('placeBtn', function () { ensureAudio(); placeHeldTouch = true; placeAcc = 0; doPlace(); }, function () { placeHeldTouch = false; });
+bindHold('useBtn', function () {
+  ensureAudio();
+  if (tryUseInteract()) { placeHeldTouch = false; return; } // 作業台なら置かずにクラフトを開く
+  placeHeldTouch = true; placeAcc = 0; doPlace();
+}, function () { placeHeldTouch = false; });
 bindHold('sprintBtn', function () { ensureAudio(); sprintTouch = true; }, function () { sprintTouch = false; });
 bindHold('flyUpBtn', function () { flyUpHeld = true; }, function () { flyUpHeld = false; });
 bindHold('flyDownBtn', function () { flyDownHeld = true; }, function () { flyDownHeld = false; });
 
 /* ---------------- モード・所持品などの状態 ---------------- */
 var gameMode = 'creative'; // 'creative' | 'survival'（マルチでも各プレイヤー個人の状態）
-var invCounts = {};        // サバイバル用：ブロックごとの所持数
-var invApples = 0;
+var invCounts = {};        // アイテムIDごとの所持数（ブロックはブロックID、素材・道具はIT.*）
 var invOpen = false;
+var craftOpen = false;
 var flying = false, flyUpHeld = false, flyDownHeld = false, sprintTouch = false;
 var jumpBuffer = 0, lookSens = 1.0;
 var lastSpaceTap = 0, lastJumpTap = 0;
 var placeAcc = 0, hungerAcc = 0, hungerSlowAcc = 0, healAcc = 0;
 
-/* ホットバー */
-var HOTBAR = [
-  { b: B.GRASS, tile: TILE.GRASS_SIDE, name: '草' },
-  { b: B.DIRT, tile: TILE.DIRT, name: '土' },
-  { b: B.STONE, tile: TILE.STONE, name: '石' },
-  { b: B.COBBLE, tile: TILE.COBBLE, name: '丸石' },
-  { b: B.LOG, tile: TILE.LOG_SIDE, name: '原木' },
-  { b: B.LEAVES, tile: TILE.LEAVES, name: '葉' },
-  { b: B.SAND, tile: TILE.SAND, name: '砂' },
-  { b: B.SANDSTONE, tile: TILE.SANDSTONE, name: '砂岩' },
-  { b: B.PLANKS, tile: TILE.PLANKS, name: '木材' },
-  { b: B.BRICK, tile: TILE.BRICK, name: 'レンガ' },
-  { b: B.STONEBRICK, tile: TILE.STONEBRICK, name: '石レンガ' },
-  { b: B.GLASS, tile: TILE.GLASS, name: 'ガラス' },
-  { b: B.GLOWSTONE, tile: TILE.GLOWSTONE, name: '光る石' },
-  { b: B.BOOKSHELF, tile: TILE.BOOKSHELF, name: '本棚' },
-  { b: B.TNT, tile: TILE.TNT_SIDE, name: 'TNT' }
-];
+/* ---------------- アイテム登録（ブロック・素材・道具・食べ物） ---------------- */
+var IT = {
+  STICK: 100, COAL: 101, IRON_INGOT: 102, GOLD_INGOT: 103, DIAMOND: 104, REDSTONE: 105, LAPIS: 106,
+  APPLE: 107, PORK: 108, BEEF: 109, ROTTEN: 110, LEATHER: 111,
+  CHICKEN: 112, FEATHER: 113, BONE: 114, STRING: 115, GUNPOWDER: 116,
+  WOOD_PICK: 120, STONE_PICK: 121, IRON_PICK: 122, DIAMOND_PICK: 123,
+  WOOD_SWORD: 124, STONE_SWORD: 125, IRON_SWORD: 126, DIAMOND_SWORD: 127,
+  WOOD_AXE: 128, STONE_AXE: 129, IRON_AXE: 130, DIAMOND_AXE: 131,
+  LEATHER_HELMET: 140, LEATHER_CHEST: 141, LEATHER_LEGS: 142, LEATHER_BOOTS: 143,
+  IRON_HELMET: 144, IRON_CHEST: 145, IRON_LEGS: 146, IRON_BOOTS: 147,
+  GOLD_HELMET: 148, GOLD_CHEST: 149, GOLD_LEGS: 150, GOLD_BOOTS: 151,
+  DIAMOND_HELMET: 152, DIAMOND_CHEST: 153, DIAMOND_LEGS: 154, DIAMOND_BOOTS: 155
+};
+var ITEM_DEFS = {}; // id -> {name, tile?, icon?, block?, food?, tool?, rgb}
+function defBlockItem(b, tile, name) { ITEM_DEFS[b] = { name: name, tile: tile, block: b, rgb: BLOCK_RGB[b] || [0.7, 0.7, 0.7] }; }
+defBlockItem(B.GRASS, TILE.GRASS_SIDE, '草ブロック');
+defBlockItem(B.DIRT, TILE.DIRT, '土');
+defBlockItem(B.STONE, TILE.STONE, '石');
+defBlockItem(B.COBBLE, TILE.COBBLE, '丸石');
+defBlockItem(B.LOG, TILE.LOG_SIDE, '原木');
+defBlockItem(B.BIRCH_LOG, TILE.BIRCH_LOG_SIDE, '白樺の原木');
+defBlockItem(B.LEAVES, TILE.LEAVES, '葉ブロック');
+defBlockItem(B.SAND, TILE.SAND, '砂');
+defBlockItem(B.GRAVEL, TILE.GRAVEL, '砂利');
+defBlockItem(B.SANDSTONE, TILE.SANDSTONE, '砂岩');
+defBlockItem(B.PLANKS, TILE.PLANKS, '木材');
+defBlockItem(B.BRICK, TILE.BRICK, 'レンガ');
+defBlockItem(B.STONEBRICK, TILE.STONEBRICK, '石レンガ');
+defBlockItem(B.MOSSY, TILE.MOSSY, '苔むした丸石');
+defBlockItem(B.GLASS, TILE.GLASS, 'ガラス');
+defBlockItem(B.GLOWSTONE, TILE.GLOWSTONE, 'グロウストーン');
+defBlockItem(B.BOOKSHELF, TILE.BOOKSHELF, '本棚');
+defBlockItem(B.TNT, TILE.TNT_SIDE, 'TNT');
+defBlockItem(B.BEDROCK, TILE.BEDROCK, '岩盤');
+defBlockItem(B.WATER, TILE.WATER, '水');
+defBlockItem(B.COAL_ORE, TILE.COAL_ORE, '石炭鉱石');
+defBlockItem(B.IRON_ORE, TILE.IRON_ORE, '鉄鉱石');
+defBlockItem(B.GOLD_ORE, TILE.GOLD_ORE, '金鉱石');
+defBlockItem(B.DIAMOND_ORE, TILE.DIAMOND_ORE, 'ダイヤ鉱石');
+defBlockItem(B.REDSTONE_ORE, TILE.REDSTONE_ORE, 'レッドストーン鉱石');
+defBlockItem(B.LAPIS_ORE, TILE.LAPIS_ORE, 'ラピス鉱石');
+defBlockItem(B.OBSIDIAN, TILE.OBSIDIAN, '黒曜石');
+defBlockItem(B.CRAFT_TABLE, TILE.CRAFT_SIDE, '作業台');
+defBlockItem(B.FURNACE, TILE.FURNACE_FRONT, 'かまど');
+defBlockItem(B.CHEST, TILE.CHEST, 'チェスト');
+defBlockItem(B.PUMPKIN, TILE.PUMPKIN_SIDE, 'カボチャ');
+defBlockItem(B.MELON, TILE.MELON_SIDE, 'スイカ');
+defBlockItem(B.WOOL, TILE.WOOL, '羊毛');
+defBlockItem(B.SNOW_GRASS, TILE.GRASS_SNOW_SIDE, '雪の草');
+defBlockItem(B.ICE, TILE.ICE, '氷');
+defBlockItem(B.CACTUS, TILE.CACTUS_SIDE, 'サボテン');
+defBlockItem(B.BED, TILE.BED_SIDE, 'ベッド');
+defBlockItem(B.TORCH, TILE.TORCH, '松明');
+
+/* アイテムアイコン（16x16ドット絵をCanvasに描く） */
+function iconCanvas(draw) {
+  var c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  draw(c.getContext('2d'));
+  return c;
+}
+function iR(g, x, y, w, h, col) { g.fillStyle = col; g.fillRect(x * 4, y * 4, w * 4, h * 4); }
+function drawStick(g) { for (var i = 0; i < 11; i++) iR(g, 2 + i, 12 - i, 2, 2, i % 3 === 0 ? '#7d5527' : '#9c6f36'); }
+function drawCoal(g, main, dark, light) {
+  iR(g, 3, 8, 5, 5, dark); iR(g, 8, 6, 6, 6, main); iR(g, 5, 11, 7, 4, main); iR(g, 9, 7, 2, 2, light); iR(g, 4, 9, 2, 2, light);
+}
+function drawIngot(g, main, dark, light) {
+  iR(g, 4, 10, 8, 2, dark); iR(g, 3, 12, 10, 2, dark); iR(g, 5, 8, 6, 2, main); iR(g, 4, 10, 8, 2, main); iR(g, 3, 12, 10, 2, main); iR(g, 5, 9, 3, 1, light);
+}
+function drawPick(g, head, dark) {
+  drawStick(g);
+  iR(g, 1, 3, 4, 2, head); iR(g, 4, 2, 4, 2, head); iR(g, 8, 2, 4, 2, head); iR(g, 12, 3, 3, 2, head);
+  iR(g, 1, 5, 2, 2, dark); iR(g, 13, 5, 2, 2, dark); iR(g, 5, 1, 6, 1, dark);
+}
+function drawSword(g, blade, dark) {
+  for (var i = 0; i < 9; i++) iR(g, 6 + i, 8 - i, 2, 2, blade);
+  iR(g, 13, 0, 2, 2, dark); iR(g, 14, 0, 1, 1, '#e8f4f8');
+  iR(g, 3, 9, 5, 2, '#8a6a2a'); // 鍔
+  iR(g, 2, 11, 2, 2, '#6e4f22'); iR(g, 1, 13, 2, 2, '#54391a'); // 柄
+}
+function drawAxe(g, head, dark) {
+  drawStick(g);
+  iR(g, 2, 2, 6, 3, head); iR(g, 2, 5, 4, 2, head); iR(g, 8, 2, 2, 3, dark); iR(g, 3, 3, 3, 1, dark);
+}
+function defItem(id, name, draw, extra) {
+  var d = { name: name, icon: iconCanvas(draw), rgb: (extra && extra.rgb) || [0.8, 0.8, 0.8] };
+  if (extra) { if (extra.food) d.food = extra.food; if (extra.tool) d.tool = extra.tool; if (extra.armor) d.armor = extra.armor; }
+  ITEM_DEFS[id] = d;
+}
+defItem(IT.STICK, '棒', drawStick, { rgb: [0.61, 0.43, 0.21] });
+defItem(IT.COAL, '石炭', function (g) { drawCoal(g, '#2c2c2c', '#171717', '#5a5a5a'); }, { rgb: [0.17, 0.17, 0.17] });
+defItem(IT.IRON_INGOT, '鉄インゴット', function (g) { drawIngot(g, '#d8d8d8', '#a8a8a8', '#ffffff'); }, { rgb: [0.85, 0.85, 0.85] });
+defItem(IT.GOLD_INGOT, '金インゴット', function (g) { drawIngot(g, '#f5cd30', '#d9a416', '#ffe98a'); }, { rgb: [0.96, 0.8, 0.19] });
+defItem(IT.DIAMOND, 'ダイヤモンド', function (g) {
+  iR(g, 4, 4, 8, 2, '#7deee6'); iR(g, 3, 6, 10, 2, '#5fd8d2'); iR(g, 5, 8, 6, 2, '#4fc4c9'); iR(g, 6, 10, 4, 2, '#3fb2ba'); iR(g, 7, 12, 2, 2, '#35a0a8'); iR(g, 5, 5, 3, 1, '#eafffc');
+}, { rgb: [0.45, 0.9, 0.88] });
+defItem(IT.REDSTONE, 'レッドストーン', function (g) {
+  iR(g, 4, 11, 8, 3, '#c01818'); iR(g, 6, 9, 4, 2, '#e02424'); iR(g, 3, 12, 2, 2, '#a01212'); iR(g, 11, 12, 2, 2, '#a01212'); iR(g, 7, 10, 1, 1, '#ff7a6a');
+}, { rgb: [0.85, 0.12, 0.12] });
+defItem(IT.LAPIS, 'ラピスラズリ', function (g) { drawCoal(g, '#2c4ec4', '#1d3486', '#6a8af0'); }, { rgb: [0.2, 0.33, 0.8] });
+defItem(IT.APPLE, 'リンゴ', function (g) {
+  iR(g, 4, 6, 8, 3, '#d8232a'); iR(g, 3, 8, 10, 4, '#e02830'); iR(g, 4, 12, 8, 2, '#c01e26'); iR(g, 6, 13, 4, 1, '#a81820');
+  iR(g, 7, 3, 2, 3, '#6e4f22'); iR(g, 9, 3, 3, 2, '#3f9e3a'); iR(g, 5, 7, 2, 2, '#ff9a92');
+}, { food: { h: 6, hp: 2 }, rgb: [0.88, 0.15, 0.18] });
+defItem(IT.PORK, '生の豚肉', function (g) {
+  iR(g, 3, 5, 8, 7, '#eda0a8'); iR(g, 4, 4, 6, 1, '#f2b3ba'); iR(g, 4, 12, 6, 1, '#e28a94');
+  iR(g, 10, 10, 3, 3, '#f4efe2'); iR(g, 12, 8, 2, 2, '#f4efe2'); iR(g, 5, 7, 3, 2, '#f6c3c9');
+}, { food: { h: 3, hp: 0 }, rgb: [0.93, 0.63, 0.66] });
+defItem(IT.BEEF, '生の牛肉', function (g) {
+  iR(g, 3, 5, 10, 7, '#a02c22'); iR(g, 4, 4, 8, 1, '#b5382c'); iR(g, 4, 12, 8, 1, '#8c261e');
+  iR(g, 5, 7, 5, 1, '#e8c8b8'); iR(g, 6, 9, 4, 1, '#e8c8b8');
+}, { food: { h: 3, hp: 0 }, rgb: [0.63, 0.17, 0.13] });
+defItem(IT.ROTTEN, '腐った肉', function (g) {
+  iR(g, 3, 5, 9, 7, '#7a7a3a'); iR(g, 5, 7, 3, 2, '#5e6e2e'); iR(g, 9, 9, 2, 2, '#97a04c'); iR(g, 11, 11, 2, 2, '#f0ead6');
+}, { food: { h: 2, hp: 0 }, rgb: [0.48, 0.48, 0.23] });
+defItem(IT.LEATHER, '革', function (g) {
+  iR(g, 4, 3, 8, 10, '#a5713d'); iR(g, 5, 4, 6, 8, '#b57f47'); iR(g, 5, 4, 6, 1, '#8a5c2c'); iR(g, 6, 6, 1, 5, '#8a5c2c'); iR(g, 9, 6, 1, 5, '#8a5c2c');
+}, { rgb: [0.65, 0.44, 0.24] });
+defItem(IT.CHICKEN, '生の鶏肉', function (g) {
+  iR(g, 4, 5, 7, 6, '#f2c9c4'); iR(g, 5, 4, 5, 1, '#f6d8d4'); iR(g, 5, 11, 5, 1, '#e5aca6');
+  iR(g, 10, 10, 2, 2, '#f4efe2'); iR(g, 11, 12, 2, 2, '#e8e2d2'); iR(g, 6, 7, 3, 2, '#f8ddd9');
+}, { food: { h: 2, hp: 0 }, rgb: [0.95, 0.79, 0.77] });
+defItem(IT.FEATHER, '羽根', function (g) {
+  iR(g, 7, 2, 2, 9, '#e8e8e8'); iR(g, 5, 4, 2, 5, '#f4f4f4'); iR(g, 9, 4, 2, 5, '#f4f4f4'); iR(g, 6, 9, 1, 3, '#d8d8d8'); iR(g, 9, 9, 1, 3, '#d8d8d8'); iR(g, 7, 11, 2, 3, '#c9a86a');
+}, { rgb: [0.93, 0.93, 0.93] });
+defItem(IT.BONE, '骨', function (g) {
+  iR(g, 7, 5, 2, 7, '#e8e2d2'); iR(g, 5, 3, 3, 3, '#e8e2d2'); iR(g, 8, 3, 3, 3, '#e8e2d2'); iR(g, 5, 11, 3, 3, '#e8e2d2'); iR(g, 8, 11, 3, 3, '#e8e2d2'); iR(g, 6, 4, 1, 1, '#c9c0aa'); iR(g, 9, 12, 1, 1, '#c9c0aa');
+}, { rgb: [0.91, 0.89, 0.82] });
+defItem(IT.STRING, 'クモの糸', function (g) {
+  iR(g, 3, 12, 10, 2, '#c9c9c9'); iR(g, 4, 10, 8, 2, '#dedede'); iR(g, 5, 8, 6, 2, '#c9c9c9'); iR(g, 6, 6, 4, 2, '#dedede'); iR(g, 6, 7, 1, 1, '#ffffff'); iR(g, 9, 11, 1, 1, '#ffffff');
+}, { rgb: [0.85, 0.85, 0.85] });
+defItem(IT.GUNPOWDER, '火薬', function (g) {
+  iR(g, 4, 11, 8, 3, '#8a8a8a'); iR(g, 5, 9, 6, 2, '#9a9a9a'); iR(g, 6, 8, 4, 1, '#7a7a7a'); iR(g, 5, 12, 1, 1, '#5f5f5f'); iR(g, 8, 10, 1, 1, '#5f5f5f'); iR(g, 10, 12, 1, 1, '#b5b5b5'); iR(g, 7, 12, 1, 1, '#b5b5b5');
+}, { rgb: [0.55, 0.55, 0.55] });
+defItem(IT.WOOD_PICK, '木のツルハシ', function (g) { drawPick(g, '#a8834f', '#8a6a3c'); }, { tool: { kind: 'pick', tier: 1 }, rgb: [0.66, 0.51, 0.31] });
+defItem(IT.STONE_PICK, '石のツルハシ', function (g) { drawPick(g, '#8a8a8a', '#6a6a6a'); }, { tool: { kind: 'pick', tier: 2 }, rgb: [0.54, 0.54, 0.54] });
+defItem(IT.IRON_PICK, '鉄のツルハシ', function (g) { drawPick(g, '#d8d8d8', '#a8a8a8'); }, { tool: { kind: 'pick', tier: 3 }, rgb: [0.85, 0.85, 0.85] });
+defItem(IT.DIAMOND_PICK, 'ダイヤのツルハシ', function (g) { drawPick(g, '#5fd8d2', '#3fb2ba'); }, { tool: { kind: 'pick', tier: 4 }, rgb: [0.45, 0.9, 0.88] });
+defItem(IT.WOOD_SWORD, '木の剣', function (g) { drawSword(g, '#a8834f', '#8a6a3c'); }, { tool: { kind: 'sword', tier: 1 }, rgb: [0.66, 0.51, 0.31] });
+defItem(IT.STONE_SWORD, '石の剣', function (g) { drawSword(g, '#8a8a8a', '#6a6a6a'); }, { tool: { kind: 'sword', tier: 2 }, rgb: [0.54, 0.54, 0.54] });
+defItem(IT.IRON_SWORD, '鉄の剣', function (g) { drawSword(g, '#dcdcdc', '#a8a8a8'); }, { tool: { kind: 'sword', tier: 3 }, rgb: [0.86, 0.86, 0.86] });
+defItem(IT.DIAMOND_SWORD, 'ダイヤの剣', function (g) { drawSword(g, '#5fd8d2', '#3fb2ba'); }, { tool: { kind: 'sword', tier: 4 }, rgb: [0.45, 0.9, 0.88] });
+defItem(IT.WOOD_AXE, '木の斧', function (g) { drawAxe(g, '#a8834f', '#8a6a3c'); }, { tool: { kind: 'axe', tier: 1 }, rgb: [0.66, 0.51, 0.31] });
+defItem(IT.STONE_AXE, '石の斧', function (g) { drawAxe(g, '#8a8a8a', '#6a6a6a'); }, { tool: { kind: 'axe', tier: 2 }, rgb: [0.54, 0.54, 0.54] });
+defItem(IT.IRON_AXE, '鉄の斧', function (g) { drawAxe(g, '#d8d8d8', '#a8a8a8'); }, { tool: { kind: 'axe', tier: 3 }, rgb: [0.85, 0.85, 0.85] });
+defItem(IT.DIAMOND_AXE, 'ダイヤの斧', function (g) { drawAxe(g, '#5fd8d2', '#3fb2ba'); }, { tool: { kind: 'axe', tier: 4 }, rgb: [0.45, 0.9, 0.88] });
+/* 防具アイコン（16x16ドット絵）：部位ごとの形を素材色で描く */
+function drawHelmet(g, main, dark, light) {
+  iR(g, 4, 3, 8, 2, main); iR(g, 3, 5, 10, 3, main); iR(g, 3, 8, 2, 3, main); iR(g, 11, 8, 2, 3, main);
+  iR(g, 4, 4, 3, 1, light); iR(g, 3, 8, 10, 1, dark); iR(g, 7, 8, 2, 3, dark);
+}
+function drawChestplate(g, main, dark, light) {
+  iR(g, 3, 3, 3, 3, main); iR(g, 10, 3, 3, 3, main); iR(g, 5, 2, 6, 2, main);
+  iR(g, 4, 5, 8, 8, main); iR(g, 5, 3, 2, 2, light); iR(g, 4, 12, 8, 1, dark); iR(g, 7, 6, 2, 5, dark);
+}
+function drawLeggings(g, main, dark, light) {
+  iR(g, 4, 2, 8, 3, main); iR(g, 4, 5, 3, 8, main); iR(g, 9, 5, 3, 8, main);
+  iR(g, 4, 2, 8, 1, light); iR(g, 4, 12, 3, 1, dark); iR(g, 9, 12, 3, 1, dark); iR(g, 7, 5, 2, 3, dark);
+}
+function drawBoots(g, main, dark, light) {
+  iR(g, 3, 7, 4, 4, main); iR(g, 9, 7, 4, 4, main); iR(g, 3, 11, 5, 2, main); iR(g, 9, 11, 5, 2, main);
+  iR(g, 3, 7, 4, 1, light); iR(g, 9, 7, 4, 1, light); iR(g, 3, 12, 5, 1, dark); iR(g, 9, 12, 5, 1, dark);
+}
+/* 防具定義：slot=head/chest/legs/feet、pts=防御ポイント（本家準拠：1ポイント=4%軽減） */
+(function () {
+  var mats = [
+    { key: 'LEATHER', nm: '革', ids: [IT.LEATHER_HELMET, IT.LEATHER_CHEST, IT.LEATHER_LEGS, IT.LEATHER_BOOTS], pts: [1, 3, 2, 1], rgb: [0.65, 0.44, 0.24], cols: ['#a5713d', '#7d5527', '#c79a63'] },
+    { key: 'IRON', nm: '鉄', ids: [IT.IRON_HELMET, IT.IRON_CHEST, IT.IRON_LEGS, IT.IRON_BOOTS], pts: [2, 6, 5, 2], rgb: [0.85, 0.85, 0.85], cols: ['#d8d8d8', '#a8a8a8', '#ffffff'] },
+    { key: 'GOLD', nm: '金', ids: [IT.GOLD_HELMET, IT.GOLD_CHEST, IT.GOLD_LEGS, IT.GOLD_BOOTS], pts: [2, 5, 3, 1], rgb: [0.96, 0.8, 0.19], cols: ['#f5cd30', '#d9a416', '#ffe98a'] },
+    { key: 'DIAMOND', nm: 'ダイヤ', ids: [IT.DIAMOND_HELMET, IT.DIAMOND_CHEST, IT.DIAMOND_LEGS, IT.DIAMOND_BOOTS], pts: [3, 8, 6, 3], rgb: [0.45, 0.9, 0.88], cols: ['#5fd8d2', '#3fb2ba', '#a5f2ec'] }
+  ];
+  var slots = ['head', 'chest', 'legs', 'feet'];
+  var partNm = ['ヘルメット', 'チェストプレート', 'レギンス', 'ブーツ'];
+  var draws = [drawHelmet, drawChestplate, drawLeggings, drawBoots];
+  mats.forEach(function (m) {
+    for (var i = 0; i < 4; i++) {
+      (function (id, slot, pts, draw, cols, nm, rgb) {
+        defItem(id, nm, function (g) { draw(g, cols[0], cols[1], cols[2]); }, { armor: { slot: slot, pts: pts, rgb: rgb }, rgb: rgb });
+      })(m.ids[i], slots[i], m.pts[i], draws[i], m.cols, m.nm + 'の' + partNm[i], m.rgb);
+    }
+  });
+})();
+function itemIconURL(id) {
+  var d = ITEM_DEFS[id];
+  if (!d) return '';
+  if (d.icon) return d.icon.toDataURL();
+  return tileCanvases[d.tile].toDataURL();
+}
+function heldTool() {
+  var d = ITEM_DEFS[selected];
+  return (d && d.tool) ? d.tool : null;
+}
+var PICK_MUL = [1, 1.7, 2.4, 3.4, 4.8];
+var SWORD_DMG = [1, 3, 4, 5, 6];
+function toolMulFor(block) {
+  var t = heldTool();
+  if (!t) return 1;
+  var stoneLike = (block === B.STONE || block === B.COBBLE || block === B.STONEBRICK || block === B.MOSSY || block === B.BRICK ||
+    block === B.SANDSTONE || block === B.FURNACE || block === B.OBSIDIAN || (block >= B.COAL_ORE && block <= B.LAPIS_ORE));
+  var woodLike = (block === B.LOG || block === B.BIRCH_LOG || block === B.PLANKS || block === B.BOOKSHELF ||
+    block === B.CRAFT_TABLE || block === B.CHEST || block === B.BED || block === B.PUMPKIN || block === B.MELON);
+  if (t.kind === 'pick' && stoneLike) return PICK_MUL[t.tier];
+  if (t.kind === 'axe' && woodLike) return PICK_MUL[t.tier];
+  if (t.kind === 'sword' && block === B.LEAVES) return 3;
+  return 1;
+}
+/* ブロックを壊したときに落ちるアイテム */
+function dropForBlock(b) {
+  switch (b) {
+    case B.GRASS: case B.SNOW_GRASS: return [{ item: B.DIRT, n: 1 }];
+    case B.STONE: return [{ item: B.COBBLE, n: 1 }];
+    case B.COAL_ORE: return [{ item: IT.COAL, n: 1 }];
+    case B.IRON_ORE: return [{ item: IT.IRON_INGOT, n: 1 }];
+    case B.GOLD_ORE: return [{ item: IT.GOLD_INGOT, n: 1 }];
+    case B.DIAMOND_ORE: return [{ item: IT.DIAMOND, n: 1 }];
+    case B.REDSTONE_ORE: return [{ item: IT.REDSTONE, n: 2 + (Math.random() * 2 | 0) }];
+    case B.LAPIS_ORE: return [{ item: IT.LAPIS, n: 2 + (Math.random() * 2 | 0) }];
+    case B.LEAVES: return Math.random() < 0.14 ? [{ item: IT.APPLE, n: 1 }] : [];
+    case B.GLASS: case B.ICE: return [];
+    default: return [{ item: b, n: 1 }];
+  }
+}
+
+/* ホットバー（9スロット）：本家と同じく最初は空。インベントリから選んでセットする */
+var hotbarItems = [0, 0, 0, 0, 0, 0, 0, 0, 0];
 var curSlot = 0;
 var hotbarEl = $('hotbar');
 function buildHotbar() {
   hotbarEl.innerHTML = '';
-  HOTBAR.forEach(function (h, i) {
+  hotbarItems.forEach(function (id, i) {
     var div = document.createElement('div');
-    div.className = 'slot' + (i === curSlot ? ' sel' : '');
-    div.style.backgroundImage = 'url(' + tileCanvases[h.tile].toDataURL() + ')';
-    var span = document.createElement('span');
-    span.textContent = h.name;
-    div.appendChild(span);
+    div.className = 'slot' + (i === curSlot ? ' sel' : '') + (id === 0 ? ' empty' : '');
+    if (id !== 0 && ITEM_DEFS[id]) {
+      div.style.backgroundImage = 'url(' + itemIconURL(id) + ')';
+      var span = document.createElement('span');
+      span.textContent = ITEM_DEFS[id].name;
+      div.appendChild(span);
+    }
     var cnt = document.createElement('span');
     cnt.className = 'cnt';
     div.appendChild(cnt);
@@ -1728,24 +2795,36 @@ function updateCounts() {
   for (var k = 0; k < slots.length; k++) {
     var cnt = slots[k].querySelector('.cnt');
     if (!cnt) continue;
-    if (gameMode === 'creative') {
+    var id = hotbarItems[k];
+    if (gameMode === 'creative' || id === 0) {
       cnt.textContent = '';
       slots[k].style.opacity = '';
     } else {
-      var n = invCounts[HOTBAR[k].b] | 0;
+      var n = invCounts[id] | 0;
       cnt.textContent = String(n);
       slots[k].style.opacity = n > 0 ? '' : '0.55';
     }
   }
   if (invOpen && typeof renderInv === 'function') renderInv();
+  if (craftOpen && typeof renderCraft === 'function') renderCraft();
 }
 buildHotbar();
 function selectSlot(i) {
-  curSlot = ((i % HOTBAR.length) + HOTBAR.length) % HOTBAR.length;
-  selected = HOTBAR[curSlot].b;
+  curSlot = ((i % 9) + 9) % 9;
+  selected = hotbarItems[curSlot];
   var slots = hotbarEl.children;
   for (var k = 0; k < slots.length; k++) slots[k].classList.toggle('sel', k === curSlot);
   blip(500, 0.04, 'square', 0.03);
+}
+/* 拾ったアイテムはホットバーへ：その種類がまだホットバーになければ、最初の空きスロットに入れる。
+   すでにホットバーにある種類は個数表示が増えるだけ。空きがなければインベントリのみに入る */
+function pickupToHotbar(item) {
+  if (!item || !ITEM_DEFS[item]) return;
+  if (hotbarItems.indexOf(item) >= 0) return;
+  var idx = hotbarItems.indexOf(0);
+  if (idx < 0) return;
+  hotbarItems[idx] = item;
+  buildHotbar(); // スロット描画を作り直す（個数表示の更新も含む）
 }
 
 /* ---------------- モード切替・サバイバル・インベントリ ---------------- */
@@ -1778,6 +2857,11 @@ function toggleMode() {
   if (gameMode === 'survival') {
     flying = false; updateFlyBtns();
     player.hp = 20; player.hunger = 20;
+  }
+  if (gameMode === 'creative' && player.dead) {
+    // クリエイティブに切り替えたら死亡状態も解除する
+    player.dead = false; player.hp = 20; player.hunger = 20;
+    var dsx = $('deathScreen'); if (dsx) dsx.style.display = 'none';
   }
   updateModeUI(); updateSurvUI(); updateCounts();
   toast(gameMode === 'creative' ? 'クリエイティブモード（ブロック無限・即掘り・飛行OK）' : 'サバイバルモード（体力・空腹・所持数あり）', 2400);
@@ -1846,13 +2930,13 @@ function buildIcons() {
 function updateSurvUI() {
   var hud = $('survHud');
   if (!hud) return;
+  // 体力・食料はサバイバルだけの仕組みなので、クリエイティブでは表示しない
   hud.style.display = gameMode === 'survival' ? '' : 'none';
-  if (gameMode !== 'survival') return;
   buildIcons();
   var hearts = '', foods = [], i, v, st;
   for (i = 0; i < 10; i++) {
     v = player.hp - i * 2;
-    st = v >= 2 ? 'full' : (v === 1 ? 'half' : 'empty');
+    st = v >= 2 ? 'full' : (v > 0 ? 'half' : 'empty');
     hearts += '<img alt="" src="' + ICON_HEART[st] + '">';
   }
   for (i = 0; i < 10; i++) {
@@ -1864,105 +2948,943 @@ function updateSurvUI() {
   $('hearts').innerHTML = hearts;
   $('hunger').innerHTML = foods.join('');
 }
+/* ダメージの赤フラッシュ：opacityを一瞬だけ上げてCSSトランジションで
+   ゆっくり消す。短時間に何度も点滅させない（チカチカ防止） */
+var dmgFlashAt = 0;
+function flashDamage() {
+  var now = performance.now();
+  if (now - dmgFlashAt < 350) return;
+  dmgFlashAt = now;
+  var el = $('damageFlash');
+  if (!el) return;
+  el.style.transition = 'none';
+  el.style.opacity = '1';
+  // 次フレームでトランジションを戻してフェードアウトさせる
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () {
+      el.style.transition = 'opacity 0.55s ease-out';
+      el.style.opacity = '0';
+    });
+  });
+}
 function applyDamage(n) {
-  if (gameMode !== 'survival' || n <= 0 || player.hp <= 0) return;
+  if (gameMode !== 'survival' || n <= 0 || player.hp <= 0 || player.dead) return;
+  if (player.hurtT > 0) return; // 被弾後の短い無敵時間：連続ヒットで画面がチカチカしない
+  // 防具の防御ポイントで軽減（本家式：1ポイント=4%、最大80%）。0.5刻みに丸める
+  var red = Math.min(0.8, armorPoints() * 0.04);
+  n = Math.round(n * (1 - red) * 2) / 2;
+  if (n <= 0) return;
+  player.hurtT = 0.85;
   player.hp -= n;
   blip(110, 0.15, 'sawtooth', 0.07);
+  flashDamage();
   updateSurvUI();
-  if (player.hp <= 0) respawnPlayer();
+  if (player.hp <= 0) { player.hp = 0; updateSurvUI(); diePlayer(); }
+}
+/* 死んだら死亡画面を出し、「リスポーンする」ボタンでスポーン地点に復活する */
+function diePlayer() {
+  if (player.dead) return;
+  player.dead = true;
+  player.vy = 0;
+  breakHeldMouse = false; placeHeldMouse = false; breakHeldTouch = false; placeHeldTouch = false;
+  var ds = $('deathScreen');
+  if (ds) ds.style.display = 'flex';
+  if (document.pointerLockElement) document.exitPointerLock();
+  blip(70, 0.5, 'sawtooth', 0.08);
 }
 function respawnPlayer() {
+  var ds = $('deathScreen');
+  if (ds) ds.style.display = 'none';
+  player.dead = false;
   player.x = spawn.x; player.y = spawn.y + 0.5; player.z = spawn.z;
   player.vy = 0; player.fallDist = 0;
   player.hp = 20; player.hunger = 20;
+  player.hurtT = 1.2; // 復活直後にまた即死しないよう少しだけ無敵
   updateSurvUI();
-  toast('やられた！スポーン地点に戻った（持ち物はそのまま）', 2800);
+  toast('リスポーンしました（持ち物はそのまま）', 2400);
 }
-function addDrop(b) {
-  if (b === B.LEAVES) {
-    // 葉からはたまにリンゴ
-    if (Math.random() < 0.12) { invApples++; toast('リンゴを拾った！（インベントリで食べられる）', 1800); }
-  } else {
-    invCounts[b] = (invCounts[b] | 0) + 1;
-  }
-  updateCounts();
-}
-/* インベントリ（カテゴリ別グリッド） */
-var BLOCK_DEFS = {};
-[[B.GRASS, TILE.GRASS_SIDE, '草'], [B.DIRT, TILE.DIRT, '土'], [B.STONE, TILE.STONE, '石'],
- [B.COBBLE, TILE.COBBLE, '丸石'], [B.LOG, TILE.LOG_SIDE, '原木'], [B.LEAVES, TILE.LEAVES, '葉'],
- [B.SAND, TILE.SAND, '砂'], [B.SANDSTONE, TILE.SANDSTONE, '砂岩'], [B.PLANKS, TILE.PLANKS, '木材'],
- [B.BRICK, TILE.BRICK, 'レンガ'], [B.STONEBRICK, TILE.STONEBRICK, '石レンガ'], [B.GLASS, TILE.GLASS, 'ガラス'],
- [B.GLOWSTONE, TILE.GLOWSTONE, '光る石'], [B.BOOKSHELF, TILE.BOOKSHELF, '本棚'], [B.TNT, TILE.TNT_SIDE, 'TNT'],
- [B.BEDROCK, TILE.BEDROCK, '岩盤'], [B.WATER, TILE.WATER, '水']
-].forEach(function (d) { BLOCK_DEFS[d[0]] = { tile: d[1], name: d[2] }; });
+/* インベントリ（カテゴリ別グリッド：ブロック・素材・道具・食べ物） */
 var INV_CATS = [
-  { name: '地形', items: [B.GRASS, B.DIRT, B.SAND, B.SANDSTONE, B.WATER] },
-  { name: '木・葉', items: [B.LOG, B.PLANKS, B.LEAVES, B.BOOKSHELF] },
-  { name: '石系', items: [B.STONE, B.COBBLE, B.STONEBRICK, B.BEDROCK] },
-  { name: '装飾・その他', items: [B.BRICK, B.GLASS, B.GLOWSTONE, B.TNT] }
+  { name: '地形・自然', items: [B.GRASS, B.DIRT, B.SAND, B.GRAVEL, B.SANDSTONE, B.SNOW_GRASS, B.ICE, B.WATER] },
+  { name: '木・植物', items: [B.LOG, B.BIRCH_LOG, B.PLANKS, B.LEAVES, B.PUMPKIN, B.MELON, B.CACTUS] },
+  { name: '石・鉱石', items: [B.STONE, B.COBBLE, B.MOSSY, B.STONEBRICK, B.BRICK, B.OBSIDIAN, B.BEDROCK, B.COAL_ORE, B.IRON_ORE, B.GOLD_ORE, B.DIAMOND_ORE, B.REDSTONE_ORE, B.LAPIS_ORE] },
+  { name: '装飾・家具', items: [B.GLASS, B.GLOWSTONE, B.BOOKSHELF, B.TNT, B.WOOL, B.BED, B.CHEST, B.CRAFT_TABLE, B.FURNACE, B.TORCH] },
+  { name: '素材', items: [IT.STICK, IT.COAL, IT.IRON_INGOT, IT.GOLD_INGOT, IT.DIAMOND, IT.REDSTONE, IT.LAPIS, IT.LEATHER, IT.FEATHER, IT.BONE, IT.STRING, IT.GUNPOWDER] },
+  { name: '道具', items: [IT.WOOD_PICK, IT.STONE_PICK, IT.IRON_PICK, IT.DIAMOND_PICK, IT.WOOD_AXE, IT.STONE_AXE, IT.IRON_AXE, IT.DIAMOND_AXE, IT.WOOD_SWORD, IT.STONE_SWORD, IT.IRON_SWORD, IT.DIAMOND_SWORD] },
+  { name: '防具', items: [IT.LEATHER_HELMET, IT.LEATHER_CHEST, IT.LEATHER_LEGS, IT.LEATHER_BOOTS, IT.IRON_HELMET, IT.IRON_CHEST, IT.IRON_LEGS, IT.IRON_BOOTS, IT.GOLD_HELMET, IT.GOLD_CHEST, IT.GOLD_LEGS, IT.GOLD_BOOTS, IT.DIAMOND_HELMET, IT.DIAMOND_CHEST, IT.DIAMOND_LEGS, IT.DIAMOND_BOOTS] },
+  { name: '食べ物', items: [IT.APPLE, IT.PORK, IT.BEEF, IT.CHICKEN, IT.ROTTEN], food: true }
 ];
 function renderInv() {
-  var grid = $('invGrid');
-  if (!grid) return;
-  $('invModeNote').textContent = gameMode === 'creative' ? 'クリエイティブ：全部 ∞' : 'サバイバル：所持数だけ置けます';
-  grid.innerHTML = '';
-  INV_CATS.forEach(function (cat) {
-    var h = document.createElement('div');
-    h.className = 'invCat'; h.textContent = cat.name;
-    grid.appendChild(h);
-    var row = document.createElement('div');
-    row.className = 'invRow';
-    cat.items.forEach(function (b) {
-      var def = BLOCK_DEFS[b];
-      var n = invCounts[b] | 0;
-      var cell = document.createElement('div');
-      cell.className = 'invCell' + (gameMode === 'survival' && n <= 0 ? ' zero' : '');
-      cell.style.backgroundImage = 'url(' + tileCanvases[def.tile].toDataURL() + ')';
-      cell.innerHTML = '<span class="nm">' + def.name + '</span><span class="ct">' + (gameMode === 'creative' ? '∞' : n) + '</span>';
-      cell.addEventListener('click', function () { assignToSlot(b); });
-      row.appendChild(cell);
-    });
-    grid.appendChild(row);
-  });
-  var h2 = document.createElement('div');
-  h2.className = 'invCat'; h2.textContent = '食べ物';
-  grid.appendChild(h2);
-  var row2 = document.createElement('div');
-  row2.className = 'invRow';
-  var apple = document.createElement('div');
-  apple.className = 'invCell' + (gameMode === 'survival' && invApples <= 0 ? ' zero' : '');
-  apple.innerHTML = '<span class="foodIcon">🍎</span><span class="nm">リンゴ</span><span class="ct">' + (gameMode === 'creative' ? '∞' : invApples) + '</span>';
-  apple.addEventListener('click', eatApple);
-  row2.appendChild(apple);
-  grid.appendChild(row2);
+  if (!$('invPanel')) return;
+  $('invModeNote').textContent = gameMode === 'creative' ? 'クリエイティブ：全部 ∞' : 'サバイバル：拾った分だけ使えます';
+  renderEquip();
+  renderInvCraft();
+  renderInvSlots();
 }
-function assignToSlot(b) {
-  var def = BLOCK_DEFS[b];
-  HOTBAR[curSlot] = { b: b, tile: def.tile, name: def.name };
+/* 持ち物グリッド（本家風：3×9のメインインベントリ＋1×9のホットバー行）。
+   中身の管理は今まで通り種類ごとの個数（invCounts）で、見た目だけスロット風に並べる。
+   カテゴリを選んで表示し、サバイバルでは持っているものだけが出る */
+var invSlotCat = 0;
+function makeInvSlotCell(id, isHotbar) {
+  var cell = document.createElement('div');
+  cell.className = 'invSlot' + (id ? '' : ' empty');
+  if (id && ITEM_DEFS[id]) {
+    cell.style.backgroundImage = 'url(' + itemIconURL(id) + ')';
+    cell.title = ITEM_DEFS[id].name;
+    var nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = ITEM_DEFS[id].name;
+    cell.appendChild(nm);
+    if (gameMode !== 'creative') {
+      var ct = document.createElement('span');
+      ct.className = 'ct';
+      ct.textContent = String(invCounts[id] | 0);
+      cell.appendChild(ct);
+    }
+    if (!isHotbar) {
+      (function (itemId) {
+        cell.addEventListener('click', function () {
+          assignToSlot(itemId); renderInvSlots(); // 防具も含め全部ホットバーに入る（以前は防具だけ即装備になってホットバーに入らなかった）。防具は手に持って「使用」で装備する
+        });
+      })(id);
+    }
+  }
+  return cell;
+}
+function renderInvSlots() {
+  var chips = $('invChips');
+  if (chips) {
+    chips.innerHTML = '';
+    INV_CATS.forEach(function (cat, i) {
+      var b = document.createElement('button');
+      b.className = 'sub' + (i === invSlotCat ? ' sel' : '');
+      b.textContent = cat.name.split('（')[0];
+      b.addEventListener('click', function () { invSlotCat = i; renderInvSlots(); });
+      chips.appendChild(b);
+    });
+  }
+  var grid = $('invSlots');
+  if (!grid) return;
+  grid.innerHTML = '';
+  var cat = INV_CATS[invSlotCat] || INV_CATS[0];
+  var list = cat.items.filter(function (id) {
+    if (!ITEM_DEFS[id]) return false;
+    return gameMode === 'creative' || (invCounts[id] | 0) > 0;
+  });
+  for (var i = 0; i < 27; i++) grid.appendChild(makeInvSlotCell(list[i] || 0, false));
+  var hb = $('invHotbar');
+  if (hb) {
+    hb.innerHTML = '';
+    hotbarItems.forEach(function (id, i) {
+      var cell = makeInvSlotCell(id, true);
+      if (i === curSlot) cell.classList.add('sel');
+      (function (idx) {
+        cell.addEventListener('click', function () { selectSlot(idx); renderInvSlots(); });
+      })(i);
+      hb.appendChild(cell);
+    });
+  }
+}
+/* ---------------- 装備（防具） ---------------- */
+var equip = { head: 0, chest: 0, legs: 0, feet: 0 }; // 装備中アイテムID（0=なし）
+var ARMOR_SLOTS = [['head', '頭'], ['chest', '胸'], ['legs', '脚'], ['feet', '足']];
+function armorPoints() {
+  var t = 0;
+  for (var k in equip) { var d = ITEM_DEFS[equip[k]]; if (d && d.armor) t += d.armor.pts; }
+  return t;
+}
+function equipItem(id) {
+  var def = ITEM_DEFS[id];
+  if (!def || !def.armor) return;
+  var slot = def.armor.slot;
+  if (equip[slot] === id) return;
+  if (gameMode === 'survival') {
+    if ((invCounts[id] | 0) <= 0) return; // 持っていない
+    invCounts[id]--;
+    if (equip[slot]) invCounts[equip[slot]] = (invCounts[equip[slot]] | 0) + 1; // 外した分はインベントリへ戻す
+  }
+  equip[slot] = id;
+  blip(520, 0.05, 'square', 0.04);
+  updateCounts();
+}
+function unequipItem(slot) {
+  if (!equip[slot]) return;
+  if (gameMode === 'survival') invCounts[equip[slot]] = (invCounts[equip[slot]] | 0) + 1;
+  equip[slot] = 0;
+  blip(400, 0.05, 'square', 0.04);
+  updateCounts();
+}
+function renderEquip() {
+  var row = $('equipRow');
+  if (!row) return;
+  row.innerHTML = '';
+  ARMOR_SLOTS.forEach(function (pair) {
+    var slot = pair[0], id = equip[slot];
+    var cell = document.createElement('div');
+    cell.className = 'equipSlot' + (id ? '' : ' esEmpty');
+    if (id && ITEM_DEFS[id]) {
+      cell.style.backgroundImage = 'url(' + itemIconURL(id) + ')';
+      cell.title = ITEM_DEFS[id].name;
+    }
+    var nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = id && ITEM_DEFS[id] ? ITEM_DEFS[id].name : pair[1];
+    cell.appendChild(nm);
+    cell.addEventListener('click', function () { unequipItem(slot); });
+    row.appendChild(cell);
+  });
+}
+function assignToSlot(id) {
+  if (!ITEM_DEFS[id]) return;
+  hotbarItems[curSlot] = id;
   buildHotbar();
   selectSlot(curSlot);
-  toast(def.name + ' を選択中スロットにセット', 1200);
+  toast(ITEM_DEFS[id].name + ' を選択中スロットにセット', 1200);
 }
-function eatApple() {
+function sndEat() { // もぐもぐ音（短い音を3回）
+  blip(240, 0.07, 'square', 0.06);
+  setTimeout(function () { blip(190, 0.07, 'square', 0.06); }, 110);
+  setTimeout(function () { blip(280, 0.09, 'square', 0.06); }, 230);
+}
+function eatItem(id) {
+  var def = ITEM_DEFS[id];
+  if (!def || !def.food) return;
   if (gameMode === 'survival') {
-    if (invApples <= 0) { toast('リンゴを持っていない', 1200); return; }
-    if (player.hunger >= 20 && player.hp >= 20) { toast('お腹いっぱい', 1200); return; }
-    invApples--;
+    if ((invCounts[id] | 0) <= 0) { chatSys(def.name + 'を持っていない'); blip(160, 0.09, 'square', 0.05); return; }
+    if (player.hunger >= 20 && player.hp >= 20) { chatSys('お腹いっぱいです'); blip(160, 0.09, 'square', 0.05); return; }
+    invCounts[id]--;
   }
-  player.hunger = Math.min(20, player.hunger + 6);
-  player.hp = Math.min(20, player.hp + 2);
-  blip(660, 0.08, 'sine', 0.05);
-  updateSurvUI(); renderInv();
-  toast('リンゴを食べた（空腹+6・体力少し回復）', 1400);
+  player.hunger = Math.min(20, player.hunger + def.food.h);
+  if (def.food.hp) player.hp = Math.min(20, player.hp + def.food.hp);
+  sndEat();
+  updateSurvUI(); updateCounts();
+  chatSys(def.name + 'を食べた（空腹+' + def.food.h + '）');
 }
 function toggleInv(force) {
   invOpen = force !== undefined ? !!force : !invOpen;
   $('invPanel').style.display = invOpen ? '' : 'none';
   if (invOpen) {
+    if (craftOpen) toggleCraft(false);
+    if (chestOpen) toggleChest(false);
     renderInv();
     if (document.pointerLockElement) document.exitPointerLock();
   }
+}
+
+/* ---------------- チェスト（中身は座標ごとに保持し、マルチでは2人で共有） ---------------- */
+var chestData = {};       // "x,y,z" -> 27マスの配列（{id,n} または null）
+var chestOpen = false;
+var chestOpenPos = null;  // 開いているチェストの {x,y,z}
+var CHEST_SIZE = 27, CHEST_STACK = 64;
+function chestKey(x, y, z) { return x + ',' + y + ',' + z; }
+function getChestSlots(x, y, z) {
+  var k = chestKey(x, y, z);
+  if (!chestData[k]) { chestData[k] = []; for (var i = 0; i < CHEST_SIZE; i++) chestData[k].push(null); }
+  return chestData[k];
+}
+function chestSerialize(slots) {
+  return slots.map(function (s) { return s ? [s.id, s.n] : 0; });
+}
+function chestDeserialize(arr) {
+  var out = [];
+  for (var i = 0; i < CHEST_SIZE; i++) {
+    var e = arr && arr[i];
+    if (e && ITEM_DEFS[e[0]] && (e[1] | 0) > 0) out.push({ id: e[0] | 0, n: Math.min(999, e[1] | 0) });
+    else out.push(null);
+  }
+  return out;
+}
+function broadcastChest(x, y, z) {
+  if (netSendChest) netSendChest(x, y, z);
+}
+function sendAllChests() { // 接続時、ホストが全チェストの中身をゲストへ送る
+  var d = {}, any = false;
+  for (var k in chestData) {
+    if (chestData[k].some(function (s) { return !!s; })) { d[k] = chestSerialize(chestData[k]); any = true; }
+  }
+  if (any) dcSend({ t: 'chestall', d: d });
+}
+function toggleChest(force, x, y, z) {
+  var open = force !== undefined ? !!force : !chestOpen;
+  if (open) {
+    if (x === undefined) return; // 開くときはチェストの座標が要る
+    chestOpen = true;
+    chestOpenPos = { x: x, y: y, z: z };
+    if (invOpen) toggleInv(false);
+    if (craftOpen) toggleCraft(false);
+    $('chestPanel').style.display = '';
+    renderChest();
+    if (document.pointerLockElement) document.exitPointerLock();
+  } else {
+    chestOpen = false;
+    chestOpenPos = null;
+    $('chestPanel').style.display = 'none';
+  }
+}
+function chestTake(idx) {
+  if (!chestOpenPos) return;
+  var slots = getChestSlots(chestOpenPos.x, chestOpenPos.y, chestOpenPos.z);
+  var s = slots[idx];
+  if (!s) return;
+  slots[idx] = null;
+  if (gameMode === 'survival') {
+    invCounts[s.id] = (invCounts[s.id] | 0) + s.n;
+    pickupToHotbar(s.id); // 拾ったときと同じくホットバーにも入る
+  }
+  blip(740, 0.05, 'sine', 0.05);
+  broadcastChest(chestOpenPos.x, chestOpenPos.y, chestOpenPos.z);
+  renderChest();
+  updateCounts();
+}
+function chestPut(id) {
+  if (!chestOpenPos || !ITEM_DEFS[id]) return;
+  var slots = getChestSlots(chestOpenPos.x, chestOpenPos.y, chestOpenPos.z);
+  var have = gameMode === 'creative' ? CHEST_STACK : (invCounts[id] | 0);
+  if (have <= 0) { blip(160, 0.08, 'square', 0.05); return; }
+  var target = -1, i;
+  for (i = 0; i < CHEST_SIZE; i++) { if (slots[i] && slots[i].id === id && slots[i].n < CHEST_STACK) { target = i; break; } }
+  if (target < 0) { for (i = 0; i < CHEST_SIZE; i++) { if (!slots[i]) { target = i; break; } } }
+  if (target < 0) { blip(160, 0.08, 'square', 0.05); chatSys('チェストがいっぱいです'); return; }
+  var space = CHEST_STACK - (slots[target] ? slots[target].n : 0);
+  var move = Math.min(space, have);
+  if (slots[target]) slots[target].n += move; else slots[target] = { id: id, n: move };
+  if (gameMode === 'survival') invCounts[id] = (invCounts[id] | 0) - move;
+  blip(620, 0.05, 'sine', 0.05);
+  broadcastChest(chestOpenPos.x, chestOpenPos.y, chestOpenPos.z);
+  renderChest();
+  updateCounts();
+}
+function renderChest() {
+  if (!chestOpenPos) return;
+  var slots = getChestSlots(chestOpenPos.x, chestOpenPos.y, chestOpenPos.z);
+  var grid = $('chestGrid');
+  grid.innerHTML = '';
+  slots.forEach(function (s, idx) {
+    var cell = document.createElement('div');
+    cell.className = 'chestCell';
+    if (s && ITEM_DEFS[s.id]) {
+      cell.style.backgroundImage = 'url(' + itemIconURL(s.id) + ')';
+      cell.title = ITEM_DEFS[s.id].name;
+      if (s.n > 1) {
+        var ct = document.createElement('span');
+        ct.className = 'ct';
+        ct.textContent = String(s.n);
+        cell.appendChild(ct);
+      }
+    }
+    cell.addEventListener('click', function () { chestTake(idx); });
+    grid.appendChild(cell);
+  });
+  // 自分の持ち物一覧（インベントリと同じ並び。サバイバルは持っているものだけ出す）
+  var inv = $('chestInv');
+  inv.innerHTML = '';
+  var seen = {};
+  INV_CATS.forEach(function (cat) {
+    cat.items.forEach(function (id) {
+      if (seen[id] || !ITEM_DEFS[id]) return;
+      seen[id] = 1;
+      var n = invCounts[id] | 0;
+      if (gameMode === 'survival' && n <= 0) return;
+      var cell = document.createElement('div');
+      cell.className = 'invCell';
+      cell.style.backgroundImage = 'url(' + itemIconURL(id) + ')';
+      cell.innerHTML = '<span class="nm">' + ITEM_DEFS[id].name + '</span><span class="ct">' + (gameMode === 'creative' ? '∞' : n) + '</span>';
+      cell.addEventListener('click', function () { chestPut(id); });
+      inv.appendChild(cell);
+    });
+  });
+  if (!inv.children.length) {
+    var note = document.createElement('div');
+    note.className = 'small';
+    note.textContent = '持ち物がありません。アイテムを拾うとここに出ます。';
+    inv.appendChild(note);
+  }
+}
+function onChestBroken(x, y, z) {
+  var k = chestKey(x, y, z);
+  var slots = chestData[k];
+  if (slots && gameMode === 'survival') { // サバイバルでは中身がその場にこぼれる
+    slots.forEach(function (s) { if (s) spawnDropItem(s.id, s.n, x + 0.5, y + 0.6, z + 0.5); });
+  }
+  delete chestData[k];
+  if (chestOpenPos && chestOpenPos.x === x && chestOpenPos.y === y && chestOpenPos.z === z) toggleChest(false);
+  broadcastChest(x, y, z); // 空になったことを相手にも伝える
+}
+
+/* ---------------- アイテムドロップ（地面に落ちる実体） ---------------- */
+var drops = [];
+var attackCd = 0;
+function spawnDropItem(item, n, x, y, z) {
+  if (!ITEM_DEFS[item] || n <= 0) return;
+  if (drops.length > 220) drops.shift();
+  drops.push({
+    item: item, n: n, x: x, y: y, z: z,
+    vx: (Math.random() - 0.5) * 1.7, vy: 2.4 + Math.random() * 1.5, vz: (Math.random() - 0.5) * 1.7,
+    age: 0, spin: Math.random() * 6.28
+  });
+}
+function stepDrops(dt) {
+  for (var i = drops.length - 1; i >= 0; i--) {
+    var d = drops[i];
+    d.age += dt;
+    if (d.age > 150) { drops.splice(i, 1); continue; }
+    d.vy -= 16 * dt;
+    d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+    d.vx *= 0.9; d.vz *= 0.9;
+    var gy = groundTopAt(d.x, d.y + 1.6, d.z);
+    if (d.y < gy + 0.24) { d.y = gy + 0.24; d.vy = 0; }
+    // プレイヤーに近づくと吸い寄せられ、触れると拾う
+    var dx = player.x - d.x, dy = (player.y + 0.7) - d.y, dz = player.z - d.z;
+    var dist2 = dx * dx + dy * dy + dz * dz;
+    if (d.age > 0.45 && dist2 < 5.3) {
+      var dist = Math.sqrt(dist2) || 0.01;
+      if (dist < 0.8) {
+        invCounts[d.item] = (invCounts[d.item] | 0) + d.n;
+        pickupToHotbar(d.item); // 拾ったアイテムはホットバーにも入る
+        blip(920, 0.06, 'sine', 0.05);
+        drops.splice(i, 1);
+        updateCounts();
+      } else {
+        var pull = (2.5 - dist) * 8 * dt;
+        d.x += dx / dist * pull; d.y += dy / dist * pull; d.z += dz / dist * pull;
+      }
+    }
+  }
+}
+function buildDrops(g) {
+  for (var i = 0; i < drops.length; i++) {
+    var d = drops[i];
+    var def = ITEM_DEFS[d.item];
+    var bobY = d.y + Math.sin(d.age * 3.2 + d.spin) * 0.07;
+    var spec;
+    if (def.tile !== undefined) {
+      var st = { tile: def.tile };
+      spec = [st, st, st, st, st, st];
+    } else {
+      var sp = { rgb: def.rgb || [0.8, 0.8, 0.8], shadeMul: 1.2 };
+      spec = [sp, sp, sp, sp, sp, sp];
+    }
+    g.box(d.x, bobY - 0.13, d.z, 0.27, 0.27, 0.27, 0, d.spin + d.age * 1.8, spec);
+    if (shadowsOn) addBlobShadow(g, d.x, d.y - 0.2, d.z, 0.2);
+  }
+}
+
+/* ---------------- モブ ---------------- */
+var MOB_TYPES = {
+  pig:     { name: 'ブタ', hp: 6, w: 0.62, h: 0.78, speed: 1.1, hostile: false, drops: [{ item: IT.PORK, min: 1, max: 2 }] },
+  cow:     { name: 'ウシ', hp: 7, w: 0.66, h: 0.95, speed: 1.0, hostile: false, drops: [{ item: IT.BEEF, min: 1, max: 2 }, { item: IT.LEATHER, min: 0, max: 1 }] },
+  sheep:   { name: 'ヒツジ', hp: 5, w: 0.6, h: 0.9, speed: 1.1, hostile: false, drops: [{ item: B.WOOL, min: 1, max: 2 }] },
+  chicken: { name: 'ニワトリ', hp: 4, w: 0.42, h: 0.6, speed: 1.25, hostile: false, drops: [{ item: IT.CHICKEN, min: 1, max: 2 }, { item: IT.FEATHER, min: 0, max: 2 }] },
+  zombie:  { name: 'ゾンビ', hp: 14, w: 0.56, h: 1.8, speed: 1.9, hostile: true, dmg: 2, drops: [{ item: IT.ROTTEN, min: 1, max: 2 }] },
+  skeleton:{ name: 'スケルトン', hp: 12, w: 0.56, h: 1.8, speed: 1.7, hostile: true, dmg: 2, drops: [{ item: IT.BONE, min: 1, max: 2 }] },
+  spider:  { name: 'クモ', hp: 10, w: 0.95, h: 0.62, speed: 2.5, hostile: true, dmg: 2, drops: [{ item: IT.STRING, min: 1, max: 2 }] },
+  creeper: { name: 'クリーパー', hp: 12, w: 0.56, h: 1.7, speed: 1.7, hostile: true, dmg: 0, drops: [{ item: IT.GUNPOWDER, min: 1, max: 2 }] }
+};
+var mobs = [];
+var mobSpawnAcc = 0;
+var lastAtkToast = 0;
+function mobCollides(m, px, py, pz) {
+  var t = MOB_TYPES[m.type];
+  var hw = t.w / 2;
+  var x0 = Math.floor(px - hw), x1 = Math.floor(px + hw);
+  var y0 = Math.floor(py), y1 = Math.floor(py + t.h - 0.001);
+  var z0 = Math.floor(pz - hw), z1 = Math.floor(pz + hw);
+  for (var y = y0; y <= y1; y++) for (var z = z0; z <= z1; z++) for (var x = x0; x <= x1; x++) {
+    if (isSolid(x, y, z)) return true;
+  }
+  return false;
+}
+function mobMoveAxis(m, axis, amt) {
+  if (amt === 0) return true;
+  var nx = m.x, ny = m.y, nz = m.z;
+  if (axis === 'x') nx += amt; else if (axis === 'y') ny += amt; else nz += amt;
+  if (!mobCollides(m, nx, ny, nz)) { m.x = nx; m.y = ny; m.z = nz; return true; }
+  if (axis !== 'y') {
+    if (!mobCollides(m, nx, ny + 1.02, nz) && !mobCollides(m, m.x, m.y + 1.02, m.z)) {
+      m.y += 1.02; m.x = nx; m.z = nz; return true;
+    }
+    return false;
+  }
+  if (amt < 0) m.onGround = true;
+  m.vy = 0;
+  return false;
+}
+function spawnMob(type, x, z) {
+  var gy = groundTopAt(x, H - 1, z);
+  if (gy <= 0 || gy >= H - 1) return;
+  var t = MOB_TYPES[type];
+  mobs.push({ type: type, x: x, y: gy + 0.02, z: z, vy: 0, yaw: Math.random() * 6.28, hp: t.hp, phase: Math.random() * 6, wanderT: 0, tx: x, tz: z, hurtT: 0, atkT: 0, fuse: 0, onGround: false });
+}
+function stepMobs(dt) {
+  mobSpawnAcc += dt;
+  if (mobSpawnAcc > 3.5) {
+    mobSpawnAcc = 0;
+    if (mobs.length < 10 && !player.dead) {
+      var ang = Math.random() * Math.PI * 2, dist = 11 + Math.random() * 13;
+      var sx = clamp(player.x + Math.cos(ang) * dist, 3, W - 3), sz = clamp(player.z + Math.sin(ang) * dist, 3, D - 3);
+      var gy = groundTopAt(sx, H - 1, sz);
+      var topB = gy > 0 ? getB(Math.floor(sx), gy - 1, Math.floor(sz)) : 0;
+      if (topB === B.GRASS || topB === B.SNOW_GRASS || topB === B.SAND) {
+        var night = dayLight < 0.35;
+        var roll = Math.random();
+        if (night) {
+          // 夜は敵モブ中心：ゾンビ／スケルトン／クモ／クリーパー
+          if (roll < 0.28) spawnMob('zombie', sx, sz);
+          else if (roll < 0.50) spawnMob('skeleton', sx, sz);
+          else if (roll < 0.70) spawnMob('spider', sx, sz);
+          else if (roll < 0.86) spawnMob('creeper', sx, sz);
+          else spawnMob('chicken', sx, sz);
+        } else {
+          // 昼は動物中心：ブタ／ウシ／ヒツジ／ニワトリ
+          if (roll < 0.30) spawnMob('pig', sx, sz);
+          else if (roll < 0.55) spawnMob('cow', sx, sz);
+          else if (roll < 0.80) spawnMob('sheep', sx, sz);
+          else spawnMob('chicken', sx, sz);
+        }
+      }
+    }
+  }
+  for (var i = mobs.length - 1; i >= 0; i--) {
+    var m = mobs[i], t = MOB_TYPES[m.type];
+    var dxp = player.x - m.x, dzp = player.z - m.z;
+    var distP = Math.hypot(dxp, dzp);
+    if (distP > 46) { mobs.splice(i, 1); continue; }
+    if (m.hurtT > 0) m.hurtT -= dt;
+    if (m.atkT > 0) m.atkT -= dt;
+    var mvx = 0, mvz = 0, spd = 0;
+    if (t.hostile && !player.dead && distP < 17 && Math.abs(player.y - m.y) < 6) {
+      mvx = dxp / (distP || 1); mvz = dzp / (distP || 1); spd = t.speed;
+      m.yaw = Math.atan2(-mvx, -mvz);
+      if (m.type === 'creeper') {
+        // クリーパー：近づくと導火線に火がつき、少しして爆発する（ブロックは壊れない）
+        if (distP < 1.8 && Math.abs(player.y - m.y) < 2.0) {
+          spd = 0; // 立ち止まって膨らむ
+          m.fuse = (m.fuse || 0) + dt;
+          if (m.fuse > 0.25 && m.fuse < 0.35) blip(1200, 0.05, 'square', 0.04); // シュッという点火音
+          if (m.fuse >= 0.95) {
+            spawnParticles(Math.floor(m.x), Math.floor(m.y + 0.6), Math.floor(m.z), B.TNT);
+            spawnParticles(Math.floor(m.x), Math.floor(m.y + 0.6), Math.floor(m.z), B.GRAVEL);
+            blip(55, 0.45, 'sawtooth', 0.12);
+            if (distP < 3.4 && Math.abs(player.y - m.y) < 3) {
+              player.hurtT = 0; // 爆発は無敵時間中でも食らう
+              applyDamage(distP < 1.6 ? 8 : (distP < 2.5 ? 5 : 3));
+            }
+            mobs.splice(i, 1);
+            continue;
+          }
+        } else if (m.fuse > 0) m.fuse = Math.max(0, m.fuse - dt * 2);
+      } else if (distP < 1.35 && Math.abs(player.y - m.y) < 1.9 && m.atkT <= 0) {
+        m.atkT = 1.1;
+        applyDamage(t.dmg);
+        // 攻撃したらモブ側が少し後ろへ下がる（めり込みっぱなしを防ぐ）
+        mobMoveAxis(m, 'x', -mvx * 0.4);
+        mobMoveAxis(m, 'z', -mvz * 0.4);
+        if (gameMode === 'survival' && performance.now() - lastAtkToast > 2600) {
+          lastAtkToast = performance.now();
+          toast(t.name + 'に攻撃された！', 1100);
+        }
+      }
+      // プレイヤーにめり込む手前で止まる（後段の押し出しと合わせて二重防止）
+      if (distP < 1.05) spd = 0;
+    } else {
+      m.wanderT -= dt;
+      if (m.wanderT <= 0) {
+        m.wanderT = 2 + Math.random() * 3.5;
+        var wa = Math.random() * Math.PI * 2, wd = 2 + Math.random() * 5;
+        m.tx = clamp(m.x + Math.cos(wa) * wd, 1.5, W - 1.5);
+        m.tz = clamp(m.z + Math.sin(wa) * wd, 1.5, D - 1.5);
+        if (Math.random() < 0.3) { m.tx = m.x; m.tz = m.z; }
+      }
+      var wx = m.tx - m.x, wz = m.tz - m.z, wd2 = Math.hypot(wx, wz);
+      if (wd2 > 0.4) { mvx = wx / wd2; mvz = wz / wd2; spd = t.speed; m.yaw = Math.atan2(-mvx, -mvz); }
+    }
+    m.onGround = false;
+    if (spd > 0) {
+      mobMoveAxis(m, 'x', mvx * spd * dt);
+      mobMoveAxis(m, 'z', mvz * spd * dt);
+      m.phase += dt * 7;
+    }
+    /* プレイヤーとのめり込み防止（チカチカ修正の本体）：
+       モブがプレイヤーの体に入り込むと、一人称カメラの目の前で
+       モブのモデルが画面いっぱいにちらつく。一定距離より近づいたら
+       モブを外側へ押し出して、絶対に重ならないようにする */
+    if (!player.dead && Math.abs(m.y - player.y) < 1.9) {
+      var sxp = m.x - player.x, szp = m.z - player.z;
+      var sdist = Math.hypot(sxp, szp);
+      var minDist = 0.62 + t.w / 2;
+      if (sdist < minDist) {
+        if (sdist < 0.001) { sxp = -Math.sin(m.yaw); szp = -Math.cos(m.yaw); sdist = 1; }
+        var pushX = player.x + (sxp / sdist) * minDist;
+        var pushZ = player.z + (szp / sdist) * minDist;
+        if (!mobCollides(m, pushX, m.y, pushZ)) { m.x = pushX; m.z = pushZ; }
+      }
+    }
+    m.vy -= 22 * dt;
+    if (m.vy < -32) m.vy = -32;
+    mobMoveAxis(m, 'y', m.vy * dt);
+    if (m.y < -6) mobs.splice(i, 1);
+  }
+}
+function attackMobTry() {
+  var cp = Math.cos(player.pitch), spp = Math.sin(player.pitch);
+  var dx = -Math.sin(player.yaw) * cp, dy = spp, dz = -Math.cos(player.yaw) * cp;
+  var ex = player.x, ey = player.y + 1.62, ez = player.z;
+  var best = null, bestT = 4.3;
+  for (var i = 0; i < mobs.length; i++) {
+    var m = mobs[i], t = MOB_TYPES[m.type];
+    var cx = m.x - ex, cy = (m.y + t.h * 0.5) - ey, cz = m.z - ez;
+    var along = cx * dx + cy * dy + cz * dz;
+    if (along < 0.2 || along > bestT) continue;
+    var qx = cx - dx * along, qy = cy - dy * along, qz = cz - dz * along;
+    if (Math.hypot(qx, qy, qz) < t.w * 0.5 + 0.45) { best = m; bestT = along; }
+  }
+  if (!best) return false;
+  var hit = raycast();
+  if (hit) {
+    var hx = hit.x + 0.5 - ex, hy = hit.y + 0.5 - ey, hz = hit.z + 0.5 - ez;
+    if (Math.hypot(hx, hy, hz) < bestT - 0.4) return false; // 手前のブロックを優先
+  }
+  var tool = heldTool();
+  var dmg = (tool && tool.kind === 'sword') ? SWORD_DMG[tool.tier] : 1;
+  best.hp -= dmg;
+  best.hurtT = 0.28;
+  var kx = best.x - player.x, kz = best.z - player.z, kl = Math.hypot(kx, kz) || 1;
+  mobMoveAxis(best, 'x', kx / kl * 0.55);
+  mobMoveAxis(best, 'z', kz / kl * 0.55);
+  best.vy = Math.max(best.vy, 3.2);
+  blip(180, 0.08, 'square', 0.06);
+  if (best.hp <= 0) killMob(best);
+  return true;
+}
+function killMob(m) {
+  var idx = mobs.indexOf(m);
+  if (idx >= 0) mobs.splice(idx, 1);
+  var t = MOB_TYPES[m.type];
+  spawnParticles(Math.floor(m.x), Math.floor(m.y + 0.5), Math.floor(m.z), m.type === 'zombie' ? B.LEAVES : B.WOOL);
+  // モブのドロップもサバイバルだけ（クリエイティブでは落とさない）
+  if (gameMode === 'survival') {
+    for (var i = 0; i < t.drops.length; i++) {
+      var dr = t.drops[i];
+      var n = dr.min + Math.floor(Math.random() * (dr.max - dr.min + 1));
+      if (n > 0) spawnDropItem(dr.item, n, m.x, m.y + 0.5, m.z);
+    }
+  }
+  blip(90, 0.16, 'sawtooth', 0.06);
+}
+function buildMob(g, m) {
+  var x = m.x, y = m.y, z = m.z, yaw = m.yaw;
+  var hurt = m.hurtT > 0;
+  function S(rgb) { return { rgb: hurt ? [1, 0.35, 0.3] : rgb }; }
+  function ST(tile) { return hurt ? { rgb: [1, 0.4, 0.35] } : { tile: tile }; }
+  var swing = Math.sin(m.phase) * 0.5;
+  var rgtX = Math.cos(yaw), rgtZ = -Math.sin(yaw);
+  var fwdX = -Math.sin(yaw), fwdZ = -Math.cos(yaw);
+  if (m.type === 'zombie') {
+    var skin = [0.33, 0.54, 0.25], shirt = [0.13, 0.38, 0.42], pants = [0.3, 0.26, 0.5], dark = [0.2, 0.2, 0.2];
+    var legSpec = [S(pants), S(pants), S(dark), S(pants), S(pants), S(pants)];
+    var armSpec = [S(shirt), S(shirt), S(skin), S(shirt), S(shirt), S(shirt)];
+    g.boxP(x + rgtX * 0.11, y + 0.68, z + rgtZ * 0.11, 0.24, 0.68, 0.26, swing, yaw, legSpec);
+    g.boxP(x - rgtX * 0.11, y + 0.68, z - rgtZ * 0.11, 0.24, 0.68, 0.26, -swing, yaw, legSpec);
+    // 腕は前へ伸ばす（rotX約1.35で水平前方）
+    g.boxP(x + rgtX * 0.37, y + 1.35, z + rgtZ * 0.37, 0.2, 0.62, 0.22, 1.35, yaw, armSpec);
+    g.boxP(x - rgtX * 0.37, y + 1.35, z - rgtZ * 0.37, 0.2, 0.62, 0.22, 1.35, yaw, armSpec);
+    g.box(x, y + 0.68, z, 0.56, 0.67, 0.3, 0, yaw, [S(shirt), S(shirt), S(shirt), S(shirt), S(shirt), S(shirt)]);
+    g.box(x, y + 1.35, z, 0.5, 0.45, 0.5, 0, yaw, [S(skin), S(skin), S(skin), S(skin), ST(TILE.ZOMBIE_FACE), S(skin)]);
+    return;
+  }
+  // 顔の前面に小さなパーツ（目・口・くちばし）を貼るためのヘルパー
+  function faceBit(offR, offF, cy, w, h, d, rgb) {
+    var spec = [S(rgb), S(rgb), S(rgb), S(rgb), S(rgb), S(rgb)];
+    g.box(x + rgtX * offR + fwdX * offF, cy, z + rgtZ * offR + fwdZ * offF, w, h, d, 0, yaw, spec);
+  }
+  if (m.type === 'skeleton') {
+    var bone = [0.87, 0.86, 0.8], boneD = [0.72, 0.71, 0.66], darkB = [0.12, 0.12, 0.12];
+    var sLeg = [S(boneD), S(boneD), S(darkB), S(boneD), S(boneD), S(boneD)];
+    var sArm = [S(bone), S(bone), S(bone), S(bone), S(bone), S(bone)];
+    g.boxP(x + rgtX * 0.11, y + 0.68, z + rgtZ * 0.11, 0.2, 0.68, 0.22, swing, yaw, sLeg);
+    g.boxP(x - rgtX * 0.11, y + 0.68, z - rgtZ * 0.11, 0.2, 0.68, 0.22, -swing, yaw, sLeg);
+    g.boxP(x + rgtX * 0.37, y + 1.35, z + rgtZ * 0.37, 0.18, 0.62, 0.2, -swing, yaw, sArm);
+    g.boxP(x - rgtX * 0.37, y + 1.35, z - rgtZ * 0.37, 0.18, 0.62, 0.2, swing, yaw, sArm);
+    var rib = [S(bone), S(bone), S(boneD), S(bone), S(bone), S(bone)];
+    g.box(x, y + 0.68, z, 0.5, 0.67, 0.26, 0, yaw, rib);
+    var skH = [S(bone), S(bone), S(bone), S(bone), S(bone), S(bone)];
+    g.box(x, y + 1.35, z, 0.5, 0.45, 0.5, 0, yaw, skH);
+    faceBit(0.11, 0.26, y + 1.55, 0.09, 0.1, 0.03, darkB);  // 目
+    faceBit(-0.11, 0.26, y + 1.55, 0.09, 0.1, 0.03, darkB);
+    faceBit(0, 0.26, y + 1.38, 0.16, 0.05, 0.03, darkB);     // 口
+    return;
+  }
+  if (m.type === 'creeper') {
+    // 導火線が進むと白く点滅する（爆発の予告）
+    var cFlash = (m.fuse > 0 && Math.floor(m.fuse * 12) % 2 === 0);
+    function CS(rgb) { return hurt ? S(rgb) : { rgb: cFlash ? [0.92, 0.95, 0.9] : rgb }; }
+    var grn = [0.3, 0.66, 0.27], grnD = [0.22, 0.52, 0.2], blk = [0.08, 0.1, 0.08];
+    var cLeg = [CS(grnD), CS(grnD), CS(blk), CS(grnD), CS(grnD), CS(grnD)];
+    var lo2 = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    for (var ci3 = 0; ci3 < 4; ci3++) {
+      var cox = rgtX * lo2[ci3][0] * 0.16 + fwdX * lo2[ci3][1] * 0.2;
+      var coz = rgtZ * lo2[ci3][0] * 0.16 + fwdZ * lo2[ci3][1] * 0.2;
+      g.box(x + cox, y, z + coz, 0.2, 0.3, 0.2, 0, yaw, cLeg);
+    }
+    var cBody = [CS(grn), CS(grn), CS(grnD), CS(grn), CS(grn), CS(grn)];
+    g.box(x, y + 0.3, z, 0.52, 0.85, 0.34, 0, yaw, cBody);
+    g.box(x, y + 1.15, z, 0.56, 0.55, 0.56, 0, yaw, cBody);
+    faceBit(0.13, 0.29, y + 1.42, 0.11, 0.13, 0.03, blk);   // 目
+    faceBit(-0.13, 0.29, y + 1.42, 0.11, 0.13, 0.03, blk);
+    faceBit(0, 0.29, y + 1.22, 0.11, 0.14, 0.03, blk);       // 口（鼻から下）
+    faceBit(0.09, 0.29, y + 1.16, 0.07, 0.08, 0.03, blk);
+    faceBit(-0.09, 0.29, y + 1.16, 0.07, 0.08, 0.03, blk);
+    return;
+  }
+  if (m.type === 'spider') {
+    var spBody = [0.24, 0.21, 0.24], spDark = [0.13, 0.11, 0.14], spRed = [0.85, 0.15, 0.12];
+    var sb = [S(spBody), S(spBody), S(spDark), S(spBody), S(spBody), S(spBody)];
+    g.box(x, y + 0.28, z, 0.85, 0.42, 1.0, 0, yaw, sb); // 腹部〜胴体
+    var hx2 = x + fwdX * 0.62, hz2 = z + fwdZ * 0.62;
+    g.box(hx2, y + 0.3, hz2, 0.44, 0.36, 0.4, 0, yaw, sb); // 頭
+    // 赤い目（頭の前面に2つ）
+    var e1x = hx2 + rgtX * 0.1 + fwdX * 0.21, e1z = hz2 + rgtZ * 0.1 + fwdZ * 0.21;
+    var e2x = hx2 - rgtX * 0.1 + fwdX * 0.21, e2z = hz2 - rgtZ * 0.1 + fwdZ * 0.21;
+    var se = [S(spRed), S(spRed), S(spRed), S(spRed), S(spRed), S(spRed)];
+    g.box(e1x, y + 0.44, e1z, 0.08, 0.08, 0.04, 0, yaw, se);
+    g.box(e2x, y + 0.44, e2z, 0.08, 0.08, 0.04, 0, yaw, se);
+    // 脚8本：左右に細長い箱を斜めに置く
+    var sl = [S(spDark), S(spDark), S(spDark), S(spDark), S(spDark), S(spDark)];
+    for (var si = 0; si < 4; si++) {
+      var fOff = 0.36 - si * 0.24;
+      var sw2 = Math.sin(m.phase + si * 1.3) * 0.06;
+      g.box(x + rgtX * 0.62 + fwdX * fOff, y + 0.12 + sw2, z + rgtZ * 0.62 + fwdZ * fOff, 0.42, 0.07, 0.09, 0, yaw, sl);
+      g.box(x - rgtX * 0.62 + fwdX * fOff, y + 0.12 - sw2, z - rgtZ * 0.62 + fwdZ * fOff, 0.42, 0.07, 0.09, 0, yaw, sl);
+    }
+    return;
+  }
+  if (m.type === 'chicken') {
+    var wht = [0.94, 0.94, 0.92], whtD = [0.82, 0.82, 0.8], yel = [0.98, 0.75, 0.15], red2 = [0.85, 0.2, 0.18], legY = [0.9, 0.6, 0.2];
+    var cLegS = [S(legY), S(legY), S(legY), S(legY), S(legY), S(legY)];
+    g.box(x + rgtX * 0.09, y, z + rgtZ * 0.09, 0.05, 0.26, 0.05, 0, yaw, cLegS);
+    g.box(x - rgtX * 0.09, y, z - rgtZ * 0.09, 0.05, 0.26, 0.05, 0, yaw, cLegS);
+    var cBodyS = [S(wht), S(wht), S(whtD), S(wht), S(wht), S(wht)];
+    g.box(x, y + 0.26, z, 0.44, 0.36, 0.55, 0, yaw, cBodyS);
+    g.box(x - fwdX * 0.3, y + 0.5, z - fwdZ * 0.3, 0.3, 0.2, 0.18, 0, yaw, cBodyS); // 尾
+    var chx = x + fwdX * 0.34, chz = z + fwdZ * 0.34;
+    g.box(chx, y + 0.52, chz, 0.3, 0.32, 0.3, 0, yaw, cBodyS); // 頭
+    var bk = [S(yel), S(yel), S(yel), S(yel), S(yel), S(yel)];
+    g.box(chx + fwdX * 0.2, y + 0.6, chz + fwdZ * 0.2, 0.14, 0.09, 0.14, 0, yaw, bk); // くちばし
+    var cb = [S(red2), S(red2), S(red2), S(red2), S(red2), S(red2)];
+    g.box(chx, y + 0.84, chz, 0.1, 0.07, 0.16, 0, yaw, cb); // とさか
+    g.box(chx + fwdX * 0.14, y + 0.48, chz + fwdZ * 0.14, 0.08, 0.12, 0.08, 0, yaw, cb); // あごひげ
+    return;
+  }
+  // 四足モブ（ブタ・ウシ・ヒツジ）
+  var cfg = {
+    pig:   { legH: 0.34, bw: 0.56, bh: 0.42, bl: 0.86, body: { rgb: [0.93, 0.62, 0.64] }, headTile: TILE.PIG_FACE, headRgb: [0.93, 0.62, 0.64], headSize: 0.44, headY: 0.36 },
+    cow:   { legH: 0.42, bw: 0.62, bh: 0.5, bl: 0.95, body: { rgb: [0.45, 0.34, 0.24] }, headTile: TILE.COW_FACE, headRgb: [0.45, 0.34, 0.24], headSize: 0.48, headY: 0.48 },
+    sheep: { legH: 0.38, bw: 0.6, bh: 0.52, bl: 0.85, body: { tile: TILE.WOOL }, headTile: TILE.SHEEP_FACE, headRgb: [0.38, 0.35, 0.33], headSize: 0.42, headY: 0.44 }
+  }[m.type];
+  var bodySpec = [];
+  for (var f = 0; f < 6; f++) bodySpec.push(hurt ? S([0.9, 0.5, 0.45]) : cfg.body);
+  g.box(x, y + cfg.legH, z, cfg.bw, cfg.bh, cfg.bl, 0, yaw, bodySpec);
+  var legSpec2 = [S([0.25, 0.22, 0.2]), S([0.25, 0.22, 0.2]), S([0.15, 0.13, 0.12]), S([0.25, 0.22, 0.2]), S([0.25, 0.22, 0.2]), S([0.25, 0.22, 0.2])];
+  if (m.type === 'pig') legSpec2 = [S([0.85, 0.55, 0.57]), S([0.85, 0.55, 0.57]), S([0.6, 0.38, 0.4]), S([0.85, 0.55, 0.57]), S([0.85, 0.55, 0.57]), S([0.85, 0.55, 0.57])];
+  var lo = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  for (var li = 0; li < 4; li++) {
+    var ox = rgtX * lo[li][0] * (cfg.bw / 2 - 0.09) + fwdX * lo[li][1] * (cfg.bl / 2 - 0.12);
+    var oz = rgtZ * lo[li][0] * (cfg.bw / 2 - 0.09) + fwdZ * lo[li][1] * (cfg.bl / 2 - 0.12);
+    var sw = (lo[li][0] * lo[li][1] > 0) ? swing : -swing; // 対角の脚を同位相に
+    g.boxP(x + ox, y + cfg.legH, z + oz, 0.16, cfg.legH, 0.16, sw, yaw, legSpec2);
+  }
+  var hx = x + fwdX * (cfg.bl / 2 + cfg.headSize / 2 - 0.06), hz = z + fwdZ * (cfg.bl / 2 + cfg.headSize / 2 - 0.06);
+  var hr = S(cfg.headRgb);
+  g.box(hx, y + cfg.headY, hz, cfg.headSize, cfg.headSize, cfg.headSize, 0, yaw, [hr, hr, hr, hr, ST(cfg.headTile), hr]);
+}
+
+/* ---------------- クラフト ----------------
+   レシピは本家準拠の「配置（3×3グリッド）」で定義し、材料数は配置から数える。
+   grid4 があるレシピだけ、インベントリ内蔵の2×2クラフトでも作れる（本家と同じルール）。 */
+var RECIPES = [];
+function addRecipe(out, n, grid9, grid4) {
+  var inp = {};
+  for (var i = 0; i < grid9.length; i++) { if (grid9[i]) inp[grid9[i]] = (inp[grid9[i]] || 0) + 1; }
+  RECIPES.push({ out: out, n: n, inp: inp, grid9: grid9, grid4: grid4 || null });
+}
+(function () {
+  var P = B.PLANKS, S = IT.STICK, CO = B.COBBLE, ST = B.STONE, SA = B.SAND, WO = B.WOOL, LV = B.LEAVES;
+  var IR = IT.IRON_INGOT, GD = IT.GOLD_INGOT, DI = IT.DIAMOND, LE = IT.LEATHER;
+  // ― 2×2でも作れる基本レシピ（grid4つき）―
+  addRecipe(B.PLANKS, 4, [0, 0, 0, 0, B.LOG, 0, 0, 0, 0], [B.LOG, 0, 0, 0]);
+  addRecipe(B.PLANKS, 4, [0, 0, 0, 0, B.BIRCH_LOG, 0, 0, 0, 0], [B.BIRCH_LOG, 0, 0, 0]);
+  addRecipe(IT.STICK, 4, [0, 0, 0, 0, P, 0, 0, P, 0], [P, 0, P, 0]);
+  addRecipe(B.CRAFT_TABLE, 1, [0, 0, 0, P, P, 0, P, P, 0], [P, P, P, P]);
+  addRecipe(B.TORCH, 4, [0, 0, 0, 0, IT.COAL, 0, 0, S, 0], [IT.COAL, 0, S, 0]);
+  addRecipe(B.SANDSTONE, 1, [0, 0, 0, SA, SA, 0, SA, SA, 0], [SA, SA, SA, SA]);
+  addRecipe(B.STONEBRICK, 4, [0, 0, 0, ST, ST, 0, ST, ST, 0], [ST, ST, ST, ST]);
+  addRecipe(B.MOSSY, 1, [0, 0, 0, 0, CO, 0, 0, LV, 0], [CO, LV, 0, 0]);
+  // ― 道具（作業台の3×3のみ）―
+  addRecipe(IT.WOOD_PICK, 1, [P, P, P, 0, S, 0, 0, S, 0]);
+  addRecipe(IT.STONE_PICK, 1, [CO, CO, CO, 0, S, 0, 0, S, 0]);
+  addRecipe(IT.IRON_PICK, 1, [IR, IR, IR, 0, S, 0, 0, S, 0]);
+  addRecipe(IT.DIAMOND_PICK, 1, [DI, DI, DI, 0, S, 0, 0, S, 0]);
+  addRecipe(IT.WOOD_AXE, 1, [P, P, 0, P, S, 0, 0, S, 0]);
+  addRecipe(IT.STONE_AXE, 1, [CO, CO, 0, CO, S, 0, 0, S, 0]);
+  addRecipe(IT.IRON_AXE, 1, [IR, IR, 0, IR, S, 0, 0, S, 0]);
+  addRecipe(IT.DIAMOND_AXE, 1, [DI, DI, 0, DI, S, 0, 0, S, 0]);
+  addRecipe(IT.WOOD_SWORD, 1, [0, P, 0, 0, P, 0, 0, S, 0]);
+  addRecipe(IT.STONE_SWORD, 1, [0, CO, 0, 0, CO, 0, 0, S, 0]);
+  addRecipe(IT.IRON_SWORD, 1, [0, IR, 0, 0, IR, 0, 0, S, 0]);
+  addRecipe(IT.DIAMOND_SWORD, 1, [0, DI, 0, 0, DI, 0, 0, S, 0]);
+  // ― ブロック（作業台の3×3のみ）―
+  addRecipe(B.FURNACE, 1, [CO, CO, CO, CO, 0, CO, CO, CO, CO]);
+  addRecipe(B.CHEST, 1, [P, P, P, P, 0, P, P, P, P]);
+  addRecipe(B.BED, 1, [WO, WO, WO, P, P, P, 0, 0, 0]);
+  addRecipe(B.BOOKSHELF, 1, [P, P, P, LV, LV, LV, P, P, P]); // 本の代わりに葉（紙・サトウキビ未実装のため）
+  // ― 防具（本家の配置：ヘルメット5／チェスト8／レギンス7／ブーツ4）―
+  var armorMats = [
+    { m: LE, ids: [IT.LEATHER_HELMET, IT.LEATHER_CHEST, IT.LEATHER_LEGS, IT.LEATHER_BOOTS] },
+    { m: IR, ids: [IT.IRON_HELMET, IT.IRON_CHEST, IT.IRON_LEGS, IT.IRON_BOOTS] },
+    { m: GD, ids: [IT.GOLD_HELMET, IT.GOLD_CHEST, IT.GOLD_LEGS, IT.GOLD_BOOTS] },
+    { m: DI, ids: [IT.DIAMOND_HELMET, IT.DIAMOND_CHEST, IT.DIAMOND_LEGS, IT.DIAMOND_BOOTS] }
+  ];
+  armorMats.forEach(function (am) {
+    var m = am.m;
+    addRecipe(am.ids[0], 1, [m, m, m, m, 0, m, 0, 0, 0]);
+    addRecipe(am.ids[1], 1, [m, 0, m, m, m, m, m, m, m]);
+    addRecipe(am.ids[2], 1, [m, m, m, m, 0, m, m, 0, m]);
+    addRecipe(am.ids[3], 1, [0, 0, 0, m, 0, m, m, 0, m]);
+  });
+})();
+function canCraft(r) {
+  if (gameMode === 'creative') return true;
+  for (var k in r.inp) { if ((invCounts[k] | 0) < r.inp[k]) return false; }
+  return true;
+}
+function doCraft(r) {
+  if (!r || !canCraft(r)) return;
+  if (gameMode !== 'creative') {
+    for (var k in r.inp) invCounts[k] = (invCounts[k] | 0) - r.inp[k];
+  }
+  invCounts[r.out] = (invCounts[r.out] | 0) + r.n;
+  blip(740, 0.07, 'sine', 0.05);
+  updateCounts(); // インベントリ・クラフト両画面が開いていれば再描画される
+}
+/* クラフト画面の共通部品：レシピ行とグリッド描画 */
+var craftSel = 0;          // 作業台（3×3）で選択中のレシピ番号
+var invCraftSel = 0;       // インベントリ（2×2）で選択中のレシピ番号（2×2レシピ内での番号）
+var recipeListVisible = true; // 作業台のレシピ一覧 表示/非表示
+function invRecipes() { return RECIPES.filter(function (r) { return !!r.grid4; }); }
+function makeRecipeRow(r, sel, onPick) {
+  var row = document.createElement('div');
+  row.className = 'rrow' + (sel ? ' sel' : '') + (canCraft(r) ? '' : ' cant');
+  var ic = document.createElement('div');
+  ic.className = 'ric';
+  ic.style.backgroundImage = 'url(' + itemIconURL(r.out) + ')';
+  var nm = document.createElement('span');
+  nm.className = 'rnm';
+  nm.textContent = ITEM_DEFS[r.out].name;
+  var ct = document.createElement('span');
+  ct.className = 'rct';
+  ct.textContent = '×' + r.n;
+  row.appendChild(ic); row.appendChild(nm); row.appendChild(ct);
+  row.addEventListener('click', onPick);
+  return row;
+}
+function fillCraftGrid(gridEl, cells, resultEl, nameEl, doBtn, r) {
+  var need = {};
+  cells.forEach(function (id) { if (id) need[id] = (need[id] || 0) + 1; });
+  gridEl.innerHTML = '';
+  cells.forEach(function (id) {
+    var cell = document.createElement('div');
+    if (!id) { cell.className = 'citem'; }
+    else {
+      cell.className = 'citem' + (gameMode !== 'creative' && (invCounts[id] | 0) < need[id] ? ' lack' : '');
+      cell.style.backgroundImage = 'url(' + itemIconURL(id) + ')';
+      cell.title = ITEM_DEFS[id].name;
+      var hv = document.createElement('span');
+      hv.className = 'have';
+      hv.textContent = gameMode === 'creative' ? '∞' : String(invCounts[id] | 0);
+      cell.appendChild(hv);
+    }
+    gridEl.appendChild(cell);
+  });
+  resultEl.style.backgroundImage = 'url(' + itemIconURL(r.out) + ')';
+  resultEl.title = ITEM_DEFS[r.out].name;
+  resultEl.innerHTML = '';
+  var ct = document.createElement('span');
+  ct.className = 'ct';
+  ct.textContent = '×' + r.n;
+  resultEl.appendChild(ct);
+  nameEl.textContent = ITEM_DEFS[r.out].name + ' ×' + r.n + (canCraft(r) ? '' : '（材料が足りない）');
+  doBtn.disabled = !canCraft(r);
+}
+/* 作業台クラフト（右=3×3グリッド、左=レシピ一覧・表示/非表示可） */
+function renderCraft() {
+  var list = $('craftList');
+  if (!list) return;
+  $('craftModeNote').textContent = gameMode === 'creative' ? 'クリエイティブ：材料なしで作れます' : 'サバイバル：材料が必要です';
+  list.style.display = recipeListVisible ? '' : 'none';
+  var tg = $('craftListToggle');
+  if (tg) tg.textContent = recipeListVisible ? 'レシピ：表示' : 'レシピ：非表示';
+  list.innerHTML = '';
+  RECIPES.forEach(function (r, i) {
+    list.appendChild(makeRecipeRow(r, i === craftSel, function () { craftSel = i; renderCraft(); }));
+  });
+  if (craftSel >= RECIPES.length) craftSel = 0;
+  fillCraftGrid($('craftGrid'), RECIPES[craftSel].grid9, $('craftResult'), $('craftSelName'), $('craftDo'), RECIPES[craftSel]);
+}
+/* インベントリ内蔵クラフト（2×2・本家通り2×2に収まるレシピだけ） */
+function renderInvCraft() {
+  var list = $('invCraftList');
+  if (!list) return;
+  var rs = invRecipes();
+  if (invCraftSel >= rs.length) invCraftSel = 0;
+  list.innerHTML = '';
+  rs.forEach(function (r, i) {
+    list.appendChild(makeRecipeRow(r, i === invCraftSel, function () { invCraftSel = i; renderInvCraft(); }));
+  });
+  if (!rs.length) return;
+  fillCraftGrid($('invCraftGrid'), rs[invCraftSel].grid4, $('invCraftResult'), $('invCraftName'), $('invCraftDo'), rs[invCraftSel]);
+}
+function toggleCraft(force) {
+  craftOpen = force !== undefined ? !!force : !craftOpen;
+  $('craftPanel').style.display = craftOpen ? '' : 'none';
+  if (craftOpen) {
+    if (invOpen) toggleInv(false);
+    if (chestOpen) toggleChest(false);
+    renderCraft();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+}
+
+/* ---------------- 昼夜サイクル ---------------- */
+var dayTime = 0.05; // 0=日の出、0.25=正午、0.5=日没、0.75=真夜中
+var dayLight = 1;
+var dayBright = 1.05;
+var curSky = [0.47, 0.65, 0.98];
+var DAY_LEN = 480; // 1日=8分
+function stepDayCycle(dt) {
+  dayTime = (dayTime + dt / DAY_LEN) % 1;
+  var sun = Math.sin(dayTime * Math.PI * 2);
+  dayLight = clamp(sun * 1.7 + 0.28, 0, 1);
+  dayBright = 0.36 + 0.69 * dayLight;
+  var nightC = [0.04, 0.06, 0.14], dayC = [0.47, 0.65, 0.98], setC = [0.95, 0.52, 0.28];
+  var c = [0, 0, 0], i;
+  for (i = 0; i < 3; i++) c[i] = nightC[i] + (dayC[i] - nightC[i]) * dayLight;
+  var warm = clamp(1 - Math.abs(sun) * 2.4, 0, 1) * clamp(sun + 0.5, 0, 1);
+  for (i = 0; i < 3; i++) c[i] = c[i] + (setC[i] - c[i]) * warm * 0.45;
+  curSky = c;
+}
+/* ---------------- 座標表示 ---------------- */
+var coordsAcc = 1;
+function updateCoords() {
+  var el = $('coords');
+  if (!el) return;
+  var bx = Math.floor(player.x), by = Math.floor(player.y), bz = Math.floor(player.z);
+  var gy = groundTopAt(bx, H - 1, bz);
+  var topB = gy > 0 ? getB(bx, gy - 1, bz) : 0;
+  var biome = topB === B.SAND || topB === B.SANDSTONE || topB === B.CACTUS ? '砂漠'
+    : topB === B.SNOW_GRASS ? '雪原'
+    : topB === B.WATER ? '水辺' : '平原・森';
+  var tod = dayLight > 0.6 ? '昼' : (dayLight > 0.25 ? '夕方' : '夜');
+  el.innerHTML = 'X: ' + bx + '　Y: ' + by + '　Z: ' + bz + '　<span class="biome">' + biome + '・' + tod + '</span>';
 }
 
 /* ---------------- 描画ループ ---------------- */
@@ -1978,17 +3900,36 @@ function frame(now) {
     var moving = stepPlayer(dt);
     if (moving) walkPhase += dt * 9; else walkPhase *= 0.8;
     stepParticles(dt);
-    // 掘る（長押しで継続／クリエは押した瞬間に即破壊＋長押しで連続／サバイバルはゲージ＋ヒビ式）・置く（長押しで連続）
-    if (isBreakHeld()) mineUpdate(dt);
+    stepDrops(dt);
+    stepMobs(dt);
+    stepDayCycle(dt);
+    if (attackCd > 0) attackCd -= dt;
+    coordsAcc += dt;
+    if (coordsAcc > 0.15) { coordsAcc = 0; updateCoords(); }
+    // チェスト画面を開いたまま離れたら自動で閉じる
+    if (chestOpen && chestOpenPos) {
+      var chdx = player.x - (chestOpenPos.x + 0.5), chdy = player.y - chestOpenPos.y, chdz = player.z - (chestOpenPos.z + 0.5);
+      if (chdx * chdx + chdy * chdy + chdz * chdz > 49) toggleChest(false);
+    }
+    // 掘る（長押しで継続／クリエは押した瞬間に即破壊＋長押しで連続／サバイバルはゲージ＋ヒビ式）・使用（長押しで連続）
+    if (player.dead) { /* 死亡中は掘る・置くを止める */ }
+    else if (isBreakHeld()) mineUpdate(dt);
     else if (mineTarget) { mineTarget = null; mineProg = 0; mineMiss = 0; var mgx = $('mineGauge'); if (mgx) mgx.style.display = 'none'; }
-    if (isPlaceHeld()) { placeAcc += dt; if (placeAcc >= 0.23) { placeAcc = 0; doPlace(); } }
+    if (!player.dead && isPlaceHeld()) { placeAcc += dt; if (placeAcc >= 0.23) { placeAcc = 0; doPlace(); } }
     // 水中の見た目（青ティント＋霧を濃く）
     var eyeWaterNow = getB(Math.floor(player.x), Math.floor(player.y + 1.62), Math.floor(player.z)) === B.WATER;
     if (eyeWaterNow !== frame._ew) {
       frame._ew = eyeWaterNow;
       $('waterTint').style.display = eyeWaterNow ? '' : 'none';
-      if (eyeWaterNow) { gl.clearColor(0.08, 0.22, 0.55, 1); gl.uniform3f(U.fog, 0.08, 0.22, 0.55); gl.uniform2f(U.fogRange, 1, 15); }
-      else { gl.clearColor(SKY[0], SKY[1], SKY[2], 1); gl.uniform3f(U.fog, SKY[0], SKY[1], SKY[2], 1); gl.uniform2f(U.fogRange, fogNear, fogFar); }
+    }
+    if (eyeWaterNow) {
+      gl.clearColor(0.08, 0.22, 0.55, 1); gl.uniform3f(U.fog, 0.08, 0.22, 0.55); gl.uniform2f(U.fogRange, 1, 15); gl.uniform1f(U.day, 0.95);
+    } else {
+      // 昼夜サイクルで空と全体の明るさを変える
+      gl.clearColor(curSky[0], curSky[1], curSky[2], 1);
+      gl.uniform3f(U.fog, curSky[0], curSky[1], curSky[2], 1);
+      gl.uniform2f(U.fogRange, fogNear, fogFar);
+      gl.uniform1f(U.day, dayBright);
     }
     // サバイバル：空腹（ダッシュと時間で減る）と体力回復
     if (gameMode === 'survival') {
@@ -2000,7 +3941,10 @@ function frame(now) {
       if (healAcc >= 3.5) {
         healAcc = 0;
         if (player.hunger >= 18 && player.hp < 20) { player.hp++; updateSurvUI(); }
-        else if (player.hunger <= 0 && player.hp > 1) { player.hp--; updateSurvUI(); }
+        else if (player.hunger <= 0 && player.hp > 0) {
+          player.hp--; updateSurvUI();
+          if (player.hp <= 0) diePlayer(); // 空腹でも死ぬ→リスポーンできる
+        }
       }
     }
     // 雲ドリフト
@@ -2030,19 +3974,20 @@ function frame(now) {
     var aspect = canvas.width / canvas.height;
     var proj = matPersp(1.25, aspect, 0.1, viewFar);
     var view;
-    if (cameraMode === 1) {
-      // 三人称：キャラの後方にカメラ
+    if (cameraMode !== 0) {
+      // 三人称：モード1は後方、モード2は正面（顔が見える向き）にカメラを置く
+      var sign3 = cameraMode === 2 ? 1 : -1;
       var cp3 = Math.cos(player.pitch), sp3 = Math.sin(player.pitch);
       var fx3 = -Math.sin(player.yaw) * cp3, fy3 = sp3, fz3 = -Math.cos(player.yaw) * cp3;
       var ex3 = player.x, ey3 = player.y + 1.62, ez3 = player.z;
       var camDist = 4.6;
       for (var bd = 4.6; bd > 0.6; bd -= 0.3) {
-        var px3 = ex3 - fx3 * bd, py3 = ey3 - fy3 * bd + 0.35, pz3 = ez3 - fz3 * bd;
+        var px3 = ex3 + fx3 * sign3 * bd, py3 = ey3 + fy3 * sign3 * bd + 0.35, pz3 = ez3 + fz3 * sign3 * bd;
         if (!isSolid(Math.floor(px3), Math.floor(py3), Math.floor(pz3))) { camDist = bd; break; }
         camDist = bd;
       }
-      var camX = ex3 - fx3 * camDist, camY = ey3 - fy3 * camDist + 0.35, camZ = ez3 - fz3 * camDist;
-      view = matLookAt(camX, camY, camZ, ex3 + fx3 * 3, ey3 + fy3 * 3, ez3 + fz3 * 3);
+      var camX = ex3 + fx3 * sign3 * camDist, camY = ey3 + fy3 * sign3 * camDist + 0.35, camZ = ez3 + fz3 * sign3 * camDist;
+      view = matLookAt(camX, camY, camZ, ex3 - fx3 * sign3 * 3, ey3 - fy3 * sign3 * 3, ez3 - fz3 * sign3 * 3);
     } else {
       view = matView(player.x, player.y + 1.62, player.z, player.yaw, player.pitch);
     }
@@ -2072,10 +4017,17 @@ function frame(now) {
     }
     // 相手キャラ
     if (remote) buildCharacter(g, remote, remote.phase || 0);
-    // 三人称では自分のキャラも描く
-    if (cameraMode === 1) {
-      buildCharacter(g, { x: player.x, y: player.y, z: player.z, yaw: player.yaw }, walkPhase);
+    // 三人称（後ろ・正面どちらも）では自分のキャラも描く
+    if (cameraMode !== 0) {
+      buildCharacter(g, { x: player.x, y: player.y, z: player.z, yaw: player.yaw, skin: mySkin, equip: equip }, walkPhase);
     }
+    // モブ（影つき）
+    for (var mi = 0; mi < mobs.length; mi++) {
+      if (shadowsOn) addBlobShadow(g, mobs[mi].x, mobs[mi].y, mobs[mi].z, 0.5);
+      buildMob(g, mobs[mi]);
+    }
+    // アイテムドロップ
+    buildDrops(g);
     // パーティクル
     for (var pi = 0; pi < particles.length; pi++) {
       var p = particles[pi];
@@ -2116,7 +4068,7 @@ function frame(now) {
     // 名前札
     var np = $('nameplate');
     if (remote && remote.name) {
-      var pr = matPoint(mvp, remote.x, remote.y + 2.35, remote.z);
+      var pr = matPoint(mvp, remote.x, remote.y + 2.05, remote.z);
       if (pr.w > 0 && Math.abs(pr.x) < 1.05 && Math.abs(pr.y) < 1.05) {
         np.style.display = 'block';
         np.style.left = ((pr.x * 0.5 + 0.5) * window.innerWidth) + 'px';
@@ -2279,10 +4231,7 @@ function setStatus(txt, cls) {
   netStatusEl.className = cls || '';
 }
 function toast(msg, ms) {
-  var t = $('toast');
-  t.textContent = msg; t.style.display = 'block';
-  clearTimeout(t._tm);
-  t._tm = setTimeout(function () { t.style.display = 'none'; }, ms || 3200);
+  // 画面上部のトースト通知は出さない（ユーザー要望で廃止）。呼び出し側はそのまま残す
 }
 function chatAdd(name, text, cls) {
   // 相手やロビーから届く文字列は必ず textContent で描画する（マークアップとして解釈させない）
@@ -2477,6 +4426,7 @@ function setupChannel() {
     dc.send(JSON.stringify({ t: 'hello', name: myName() }));
     if (isHostSide) {
       sendWorld();
+      sendAllChests();
       chatSys('友達が接続しました！');
       toast('友達が接続しました！');
       publishPresence();
@@ -2506,10 +4456,14 @@ function dcSend(obj) {
 function startPosSync() {
   if (posTimer) clearInterval(posTimer);
   posTimer = setInterval(function () {
-    dcSend({ t: 'pos', x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch });
+    dcSend({ t: 'pos', x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch, sk: [mySkin.tone, mySkin.hair, mySkin.shirt, mySkin.pants], ar: [equip.head, equip.chest, equip.legs, equip.feet] });
   }, 90);
 }
 netSendBlock = function (x, y, z, b) { dcSend({ t: 'blk', x: x, y: y, z: z, b: b }); };
+netSendChest = function (x, y, z) {
+  var slots = chestData[chestKey(x, y, z)];
+  dcSend({ t: 'chest', x: x, y: y, z: z, s: slots ? chestSerialize(slots) : null });
+};
 
 /* ---- ワールド転送 ---- */
 function u8ToB64(u8) {
@@ -2543,9 +4497,29 @@ function onGameMessage(data) {
     case 'pos':
       if (!remote) remote = { x: j.x, y: j.y, z: j.z, tx: j.x, ty: j.y, tz: j.z, yaw: j.yaw, tyaw: j.yaw, phase: 0, moving: false, name: '' };
       remote.tx = j.x; remote.ty = j.y; remote.tz = j.z; remote.tyaw = j.yaw || 0;
+      if (j.sk) remote.skin = { tone: j.sk[0] | 0, hair: j.sk[1] | 0, shirt: j.sk[2] | 0, pants: j.sk[3] | 0 };
+      if (j.ar) remote.equip = { head: j.ar[0] | 0, chest: j.ar[1] | 0, legs: j.ar[2] | 0, feet: j.ar[3] | 0 };
       break;
     case 'blk':
-      if (inWorld(j.x, j.y, j.z)) { setB(j.x, j.y, j.z, j.b); afterBlockChanged(j.x, j.y, j.z, j.b); rebuildWorld(); }
+      if (inWorld(j.x, j.y, j.z)) {
+        var prevBlk = getB(j.x, j.y, j.z);
+        setB(j.x, j.y, j.z, j.b); afterBlockChanged(j.x, j.y, j.z, j.b); rebuildWorld();
+        if (prevBlk === B.CHEST && j.b !== B.CHEST) { // 相手がチェストを壊したら中身データも消す
+          delete chestData[chestKey(j.x, j.y, j.z)];
+          if (chestOpenPos && chestOpenPos.x === j.x && chestOpenPos.y === j.y && chestOpenPos.z === j.z) toggleChest(false);
+        }
+      }
+      break;
+    case 'chest': // チェストの中身の同期（入れた／出した人の画面から届く）
+      if (inWorld(j.x, j.y, j.z)) {
+        chestData[chestKey(j.x, j.y, j.z)] = chestDeserialize(j.s);
+        if (chestOpenPos && chestOpenPos.x === j.x && chestOpenPos.y === j.y && chestOpenPos.z === j.z) renderChest();
+      }
+      break;
+    case 'chestall': // 接続時にホストから届く全チェスト分の中身
+      chestData = {};
+      for (var ck in j.d) chestData[ck] = chestDeserialize(j.d[ck]);
+      if (chestOpen) renderChest();
       break;
     case 'chat':
       chatAdd(j.name || '友達', j.msg || '');
@@ -2562,6 +4536,7 @@ function onGameMessage(data) {
         var u8 = b64ToU8(worldChunks.parts.join(''));
         if (u8.length === world.length) {
           world.set(u8);
+          chestData = {}; // 中身はこのあとホストから chestall で届く
           simWakeAll();
           spawn = { x: worldChunks.sx, y: worldChunks.sy, z: worldChunks.sz };
           player.x = spawn.x; player.y = spawn.y + 0.5; player.z = spawn.z; player.vy = 0;
@@ -2629,6 +4604,7 @@ $('retryLobby').addEventListener('click', function () { if (mqtt) { try { mqtt.d
 $('regenBtn').addEventListener('click', function () {
   if (pc) { toast('接続中はワールドを作り直せません'); return; }
   genWorld((Math.random() * 1e9) | 0);
+  chestData = {}; // 新しいワールドではチェストの中身もリセット
   simWakeAll();
   rebuildWorld();
   player.x = spawn.x; player.y = spawn.y; player.z = spawn.z; player.vy = 0;
@@ -2704,6 +4680,10 @@ $('settingsBtn').addEventListener('click', function () {
   var s = $('settings');
   s.style.display = s.style.display === 'none' ? '' : 'none';
 });
+$('settingsClose').addEventListener('click', function () {
+  $('settings').style.display = 'none';
+});
+$('respawnBtn').addEventListener('click', function () { ensureAudio(); respawnPlayer(); });
 $('sensSlider').addEventListener('input', function () {
   lookSens = this.value / 100;
   $('sensVal').textContent = lookSens.toFixed(1);
@@ -2712,6 +4692,28 @@ $('modeBtn').addEventListener('click', function () { toggleMode(); });
 $('modeBtn2').addEventListener('click', function () { toggleMode(); });
 $('invBtn').addEventListener('click', function () { toggleInv(); });
 $('invClose').addEventListener('click', function () { toggleInv(false); });
+$('craftClose').addEventListener('click', function () { toggleCraft(false); });
+$('chestClose').addEventListener('click', function () { toggleChest(false); });
+$('craftListToggle').addEventListener('click', function () { recipeListVisible = !recipeListVisible; renderCraft(); });
+$('craftDo').addEventListener('click', function () { doCraft(RECIPES[craftSel]); });
+$('invCraftDo').addEventListener('click', function () { var rs = invRecipes(); if (rs[invCraftSel]) doCraft(rs[invCraftSel]); });
+/* スキン選択UI（設定画面のスウォッチ） */
+function buildSkinUI() {
+  var groups = [['skinTone', SKIN_TONES, 'tone'], ['skinHair', SKIN_HAIRS, 'hair'], ['skinShirt', SKIN_SHIRTS, 'shirt'], ['skinPants', SKIN_PANTS, 'pants']];
+  groups.forEach(function (gp) {
+    var el = $(gp[0]);
+    if (!el) return;
+    el.innerHTML = '';
+    gp[1].forEach(function (rgb, i) {
+      var b = document.createElement('button');
+      b.className = 'sw' + (mySkin[gp[2]] === i ? ' sel' : '');
+      b.style.background = 'rgb(' + Math.round(rgb[0] * 255) + ',' + Math.round(rgb[1] * 255) + ',' + Math.round(rgb[2] * 255) + ')';
+      b.addEventListener('click', function () { mySkin[gp[2]] = i; buildSkinUI(); blip(600, 0.04, 'square', 0.03); });
+      el.appendChild(b);
+    });
+  });
+}
+buildSkinUI();
 updateModeUI();
 updateSurvUI();
 $('nameInput').value = 'プレイヤー' + Math.floor(100 + Math.random() * 900);
