@@ -247,7 +247,10 @@ const AUTH_DEVICE_TYPE = AUTH_TITLE === Titles.MinecraftNintendoSwitch ? 'Ninten
 // with an empty-body 400 for the Android title.
 const AUTH_DEVICE_VERSION = process.env.MC_DEVICE_VERSION ||
   (AUTH_DEVICE_TYPE === 'Android' ? '13' : undefined)
-const AUTH_FLOW = process.env.MC_AUTH_FLOW || 'live'
+// Android (mobile) titles cannot use the live flow: title.auth rejects
+// it with an empty-body 400. Mobile clients use SISU (XAL) instead.
+const AUTH_FLOW = process.env.MC_AUTH_FLOW ||
+  (AUTH_DEVICE_TYPE === 'Android' ? 'sisu' : 'live')
 
 function makeAuthflow (overrides = {}) {
   // Tokens cached under a previous title (pre-tagging caches were issued
@@ -255,6 +258,12 @@ function makeAuthflow (overrides = {}) {
   // old title to multiplayer.minecraft.net and 401. Clearing forces a
   // fresh device-code sign-in under the current title.
   authCache.ensureTitle(AUTH_TITLE, Titles.MinecraftNintendoSwitch)
+  // SISU reads its MSA token from the 'sisu' cache slot, live from
+  // 'live'; same format, so seed across to avoid re-approval.
+  if ((overrides.flow || AUTH_FLOW) === 'sisu' && authCache.data.live && !authCache.data.sisu) {
+    authCache.data.sisu = structuredClone(authCache.data.live)
+    authCache.markDirty()
+  }
   return new Authflow(USERNAME, authCache.factory(), {
     flow: overrides.flow || AUTH_FLOW,
     authTitle: AUTH_TITLE,
