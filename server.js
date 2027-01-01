@@ -26,6 +26,7 @@ const { Authflow, Titles } = require('prismarine-auth')
 const { BotCore } = require('./bot-core')
 const { AuthCacheStore } = require('./auth-cache')
 const { createFriendClient } = require('./friend')
+const { createSessionClient } = require('./sessions')
 
 const PORT = Number(process.env.PORT || 10000)
 const CONTROL_TOKEN = process.env.CONTROL_TOKEN || ''
@@ -362,6 +363,26 @@ const server = http.createServer(async (req, res) => {
       const friendClient = createFriendClient({ authflow: makeAuthflow(), log })
       const status = await friendClient.status(gamertag)
       return sendJson(res, 200, { ok: true, gamertag, ...status })
+    }
+    if (req.method === 'GET' && path === '/sessions/debug') {
+      const gamertag = url.searchParams.get('gamertag') || DEFAULT_HOST
+      if (!authCache.hasTokens()) {
+        return sendJson(res, 409, { ok: false, error: 'no cached tokens; run /join device-code auth first' })
+      }
+      const authflow = makeAuthflow()
+      let hostXuid = null
+      try {
+        hostXuid = (await createFriendClient({ authflow, log }).lookupXuid(gamertag)).xuid
+      } catch (e) { log('[sessions] host lookup failed', e.message) }
+      const result = await createSessionClient({ authflow, log }).debug(hostXuid)
+      return sendJson(res, 200, { ok: true, gamertag, ...result })
+    }
+    if (req.method === 'POST' && path === '/presence') {
+      if (!authCache.hasTokens()) {
+        return sendJson(res, 409, { ok: false, error: 'no cached tokens; run /join device-code auth first' })
+      }
+      const result = await createSessionClient({ authflow: makeAuthflow(), log }).publishPresence()
+      return sendJson(res, 200, { ok: result.ok, ...result })
     }
     if (req.method === 'POST' && path === '/auth/cache/import') {
       // Restore an exported cache blob into memory (secret; CONTROL_TOKEN only).
