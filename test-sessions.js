@@ -58,3 +58,21 @@ async function fakeFetch (url, opts = {}) {
   assert.ok(!JSON.stringify(out).includes('token'))
   console.log('test-sessions: all PASS,', calls.length, 'mock calls')
 })().catch(e => { console.error(e); process.exit(1) })
+
+// patchXboxClient merges invite handles into activity results.
+;(async () => {
+  const { patchXboxClient } = require('./sessions')
+  class FakeXbox {
+    constructor () { this.options = { scid: 'scid1' } }
+    async getActivityHandles () { return [{ sessionRef: { name: 'a' } }] }
+    async request (method, url, opts) {
+      assert.strictEqual(opts.data.type, 'invite')
+      assert.deepStrictEqual(opts.data.invited, { xuids: ['111'] })
+      return { results: [{ sessionRef: { name: 'a' } }, { sessionRef: { name: 'b' } }] }
+    }
+  }
+  patchXboxClient(FakeXbox)
+  const merged = await new FakeXbox().getActivityHandles('111')
+  assert.deepStrictEqual(merged.map(s => s.sessionRef.name), ['a', 'b'])
+  console.log('test-sessions patch: PASS')
+})().catch(e => { console.error(e); process.exit(1) })

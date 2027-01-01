@@ -192,4 +192,35 @@ function createSessionClient ({ authflow, fetchImpl = fetch, log = () => {} }) {
   return { queryHandles, getPresence, publishPresence, debug, getSession, summarizeHandle, summarizePresence }
 }
 
-module.exports = { createSessionClient, MC_SCID }
+// bedrock-protocol only queries *activity* handles. A Switch host who
+// invited the bot creates an *invite* handle instead, and (observed live
+// 2027-01-01) the host's activity handle may not be visible to the bot at
+// all even with BroadcastSetting=3 / joinable_by_friends, while the invite
+// handle is. Patch XboxClient.getActivityHandles to merge invite handles
+// addressed to the bot, so world.pickSession sees the invited world.
+function patchXboxClient (XboxClient, log = () => {}) {
+  if (XboxClient.prototype.__museInvitePatch) return
+  const original = XboxClient.prototype.getActivityHandles
+  XboxClient.prototype.getActivityHandles = async function (xuid, options = {}) {
+    const activity = await original.call(this, xuid, options)
+    let invites = []
+    try {
+      const response = await this.request('POST',
+        'https://sessiondirectory.xboxlive.com/handles/query?include=relatedInfo,customProperties',
+        {
+          ...options,
+          data: { type: 'invite', scid: this.options.scid, invited: { xuids: [String(xuid)] } },
+          contractVersion: '107'
+        })
+      invites = Array.isArray(response?.results) ? response.results : []
+    } catch (e) {
+      log('[sessions] invite handle query failed:', e.message)
+    }
+    log('[sessions] activity handles:', activity.length, 'invite handles:', invites.length)
+    const seen = new Set(activity.map(s => s?.sessionRef?.name))
+    return [...activity, ...invites.filter(s => !seen.has(s?.sessionRef?.name))]
+  }
+  XboxClient.prototype.__museInvitePatch = true
+}
+
+module.exports = { createSessionClient, patchXboxClient, MC_SCID }

@@ -26,7 +26,12 @@ const { Authflow, Titles } = require('prismarine-auth')
 const { BotCore } = require('./bot-core')
 const { AuthCacheStore } = require('./auth-cache')
 const { createFriendClient } = require('./friend')
-const { createSessionClient } = require('./sessions')
+const { createSessionClient, patchXboxClient } = require('./sessions')
+try {
+  patchXboxClient(require('prismarine-xbox-services').XboxClient, log)
+} catch (e) {
+  console.error('invite-handle patch failed:', e.message)
+}
 
 const PORT = Number(process.env.PORT || 10000)
 const CONTROL_TOKEN = process.env.CONTROL_TOKEN || ''
