@@ -46,6 +46,47 @@ class AuthCacheStore {
     return Boolean(this.data.live?.token?.refresh_token || this.data.msal?.RefreshToken)
   }
 
+  // Which Minecraft auth title (client_id) the cached tokens were issued
+  // under. Tokens are title-bound: the live refresh token belongs to that
+  // client_id, and the cached XSTS/title tokens embed that title. Reusing
+  // them after switching MC_AUTH_TITLE (e.g. Switch -> Android) keeps
+  // presenting the OLD title to multiplayer.minecraft.net, which 401s for
+  // an account with no entitlement on the old platform.
+  cacheTitle () {
+    return this.data.__meta?.authTitle || null
+  }
+
+  // Drop every token cache and tag the (now empty) cache with `title`.
+  clear (title) {
+    this.data = title ? { __meta: { authTitle: title } } : {}
+    this.markDirty()
+  }
+
+  // Call before building an Authflow for `title`. If the cached tokens were
+  // issued under a different title, discard them so a fresh device-code
+  // sign-in happens under the new title. Caches exported before title
+  // tagging existed have no __meta; they were all issued under the old
+  // default title, passed in as `legacyTitle`.
+  // Returns true if the cache was cleared.
+  ensureTitle (title, legacyTitle) {
+    const cached = this.cacheTitle()
+    if (cached === title) return false
+    if (!cached && !this.hasTokens() && !this.data.xbl) {
+      this.data.__meta = { authTitle: title }
+      return false
+    }
+    const issuedUnder = cached || legacyTitle
+    if (issuedUnder === title) {
+      this.data.__meta = { authTitle: title }
+      this.markDirty()
+      return false
+    }
+    console.log('[auth-cache] tokens were issued under title', issuedUnder,
+      'but current title is', title, '- clearing cache for fresh device-code auth')
+    this.clear(title)
+    return true
+  }
+
   exportB64 () {
     return Buffer.from(JSON.stringify(this.data), 'utf8').toString('base64')
   }

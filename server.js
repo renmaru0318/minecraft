@@ -116,11 +116,20 @@ function pickSession (sessions) {
 const AUTH_TITLE = process.env.MC_AUTH_TITLE === 'switch'
   ? Titles.MinecraftNintendoSwitch
   : Titles.MinecraftAndroid
+// Device token type must agree with the auth title; prismarine-auth
+// defaults to 'Nintendo' regardless of title.
+const AUTH_DEVICE_TYPE = AUTH_TITLE === Titles.MinecraftNintendoSwitch ? 'Nintendo' : 'Android'
 
 function makeAuthflow () {
+  // Tokens cached under a previous title (pre-tagging caches were issued
+  // under the Switch title) must not be reused: they keep presenting the
+  // old title to multiplayer.minecraft.net and 401. Clearing forces a
+  // fresh device-code sign-in under the current title.
+  authCache.ensureTitle(AUTH_TITLE, Titles.MinecraftNintendoSwitch)
   return new Authflow(USERNAME, authCache.factory(), {
     flow: 'live',
-    authTitle: AUTH_TITLE
+    authTitle: AUTH_TITLE,
+    deviceType: AUTH_DEVICE_TYPE
   }, (data) => {
     session.phase = 'waiting_code'
     session.deviceCode = {
@@ -153,6 +162,7 @@ function startJoin (hostGamertag) {
     version: MC_VERSION,
     authflow,
     authTitle: AUTH_TITLE,
+    deviceType: AUTH_DEVICE_TYPE,
     raknetBackend: 'jsp-raknet',
     skipPing: true,
     world: { pickSession }
@@ -286,6 +296,9 @@ function publicStatus () {
     username: USERNAME,
     hostGamertag: session.hostGamertag,
     spawned: core.state.spawned,
+    authTitle: AUTH_TITLE,
+    authDeviceType: AUTH_DEVICE_TYPE,
+    cacheTitle: authCache.cacheTitle(),
     hasCachedTokens: authCache.hasTokens(),
     cacheSeededFrom: authCache.seededFrom,
     cacheDirty: authCache.dirty,
@@ -330,6 +343,8 @@ const server = http.createServer(async (req, res) => {
         deviceCode: session.deviceCode,
         sessionsSeen: session.sessionsSeen,
         lastError: session.lastError,
+        authTitle: AUTH_TITLE,
+        cacheTitle: authCache.cacheTitle(),
         hasCachedTokens: authCache.hasTokens(),
         cacheDirty: authCache.dirty,
         spawnedAt: session.spawnedAt
@@ -350,6 +365,27 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && path === '/disconnect') {
       return sendJson(res, 200, disconnect('http request'))
+    }
+    if (req.method === 'POST' && path === '/auth/reset') {
+      // Discard all cached tokens (e.g. issued under the wrong title or a
+      // stale account state). Next /join issues a fresh device code.
+      disconnect('auth reset')
+      authCache.clear(AUTH_TITLE)
+      session.phase = 'idle'
+      session.lastError = null
+      session.sessionsSeen = null
+      log('[auth] cache cleared via /auth/reset, title=', AUTH_TITLE)
+      return sendJson(res, 200, { ok: true, authTitle: AUTH_TITLE, hasCachedTokens: authCache.hasTokens() })
+    }
+    if (req.method === 'POST' && path === '/auth/reauth') {
+      // Reset + immediately start joining, which issues a new device code
+      // (read it from GET /auth/status) for the user to approve.
+      const body = await readBody(req)
+      disconnect('auth reauth')
+      authCache.clear(AUTH_TITLE)
+      session.phase = 'idle'
+      log('[auth] reauth: cache cleared, starting join for fresh device code')
+      return sendJson(res, 200, { ...startJoin(body.hostGamertag), authTitle: AUTH_TITLE })
     }
     if (req.method === 'POST' && path === '/udp-test') {
       session.udpTest = await udpTest()
