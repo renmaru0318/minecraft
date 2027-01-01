@@ -25,6 +25,7 @@ const bedrock = require('bedrock-protocol')
 const { Authflow, Titles } = require('prismarine-auth')
 const { BotCore } = require('./bot-core')
 const { AuthCacheStore } = require('./auth-cache')
+const { createFriendClient } = require('./friend')
 
 const PORT = Number(process.env.PORT || 10000)
 const CONTROL_TOKEN = process.env.CONTROL_TOKEN || ''
@@ -103,19 +104,8 @@ function pickSession (sessions) {
   })
 }
 
-function startJoin (hostGamertag) {
-  if (client && ['waiting_code', 'picking_session', 'connecting', 'spawned'].includes(session.phase)) {
-    return { ok: true, already: true, phase: session.phase }
-  }
-  session.hostGamertag = hostGamertag || DEFAULT_HOST
-  session.phase = 'connecting'
-  session.deviceCode = null
-  session.sessionsSeen = null
-  session.lastError = null
-  session.startedAt = Date.now()
-  session.spawnedAt = null
-
-  const authflow = new Authflow(USERNAME, authCache.factory(), {
+function makeAuthflow () {
+  return new Authflow(USERNAME, authCache.factory(), {
     flow: 'live',
     authTitle: Titles.MinecraftNintendoSwitch
   }, (data) => {
@@ -128,6 +118,21 @@ function startJoin (hostGamertag) {
     }
     log('[auth] device code issued, expires in', data.expires_in, 's')
   })
+}
+
+function startJoin (hostGamertag) {
+  if (client && ['waiting_code', 'picking_session', 'connecting', 'spawned'].includes(session.phase)) {
+    return { ok: true, already: true, phase: session.phase }
+  }
+  session.hostGamertag = hostGamertag || DEFAULT_HOST
+  session.phase = 'connecting'
+  session.deviceCode = null
+  session.sessionsSeen = null
+  session.lastError = null
+  session.startedAt = Date.now()
+  session.spawnedAt = null
+
+  const authflow = makeAuthflow()
 
   log('[join] creating client as', USERNAME, 'host=', session.hostGamertag, 'cachedTokens=', authCache.hasTokens())
   client = bedrock.createClient({
@@ -336,6 +341,42 @@ const server = http.createServer(async (req, res) => {
       session.udpTest = await udpTest()
       log('[udp-test]', JSON.stringify(session.udpTest))
       return sendJson(res, 200, { ok: true, udpTest: session.udpTest })
+    }
+    if (req.method === 'POST' && path === '/friend/add') {
+      const body = await readBody(req)
+      const gamertag = body.gamertag || DEFAULT_HOST
+      if (!authCache.hasTokens()) {
+        return sendJson(res, 409, { ok: false, error: 'no cached tokens; run /join device-code auth first' })
+      }
+      const friendClient = createFriendClient({ authflow: makeAuthflow(), log })
+      const result = await friendClient.addFriend(gamertag)
+      let status = null
+      try { status = await friendClient.status(gamertag) } catch (e) { status = { error: String(e.message || e) } }
+      return sendJson(res, 200, { ok: result.ok, ...result, status })
+    }
+    if (req.method === 'GET' && path === '/friend/status') {
+      const gamertag = url.searchParams.get('gamertag') || DEFAULT_HOST
+      if (!authCache.hasTokens()) {
+        return sendJson(res, 409, { ok: false, error: 'no cached tokens; run /join device-code auth first' })
+      }
+      const friendClient = createFriendClient({ authflow: makeAuthflow(), log })
+      const status = await friendClient.status(gamertag)
+      return sendJson(res, 200, { ok: true, gamertag, ...status })
+    }
+    if (req.method === 'POST' && path === '/auth/cache/import') {
+      // Restore an exported cache blob into memory (secret; CONTROL_TOKEN only).
+      // Needed after a redeploy wipes the in-memory cache on Render free tier.
+      const body = await readBody(req)
+      if (!body.AUTH_CACHE_B64) return sendJson(res, 400, { ok: false, error: 'AUTH_CACHE_B64 required' })
+      try {
+        authCache.data = JSON.parse(Buffer.from(body.AUTH_CACHE_B64, 'base64').toString('utf8'))
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, error: 'failed to parse AUTH_CACHE_B64: ' + e.message })
+      }
+      authCache.seededFrom = 'import'
+      authCache.markDirty()
+      log('[auth-cache] imported via HTTP, caches:', Object.keys(authCache.data).join(','))
+      return sendJson(res, 200, { ok: true, hasCachedTokens: authCache.hasTokens() })
     }
     if (req.method === 'GET' && path === '/auth/cache/export') {
       // Contains refresh tokens. Only reachable with CONTROL_TOKEN.
