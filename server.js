@@ -377,6 +377,19 @@ const server = http.createServer(async (req, res) => {
       const result = await createSessionClient({ authflow, log }).debug(hostXuid)
       return sendJson(res, 200, { ok: true, gamertag, ...result })
     }
+    if (req.method === 'POST' && path === '/sessions/query') {
+      // Raw handles/query passthrough for debugging (CONTROL_TOKEN only).
+      if (!authCache.hasTokens()) {
+        return sendJson(res, 409, { ok: false, error: 'no cached tokens' })
+      }
+      const body = await readBody(req)
+      const client = createSessionClient({ authflow: makeAuthflow(), log })
+      if (body.sessionName) {
+        return sendJson(res, 200, { ok: true, session: await client.getSession(body.sessionName) })
+      }
+      const result = await client.queryHandles(body.label || 'raw', body.queryBody || {}, body.query || '')
+      return sendJson(res, 200, { ok: true, ...result })
+    }
     if (req.method === 'POST' && path === '/presence') {
       if (!authCache.hasTokens()) {
         return sendJson(res, 409, { ok: false, error: 'no cached tokens; run /join device-code auth first' })

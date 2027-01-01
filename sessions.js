@@ -163,7 +163,33 @@ function createSessionClient ({ authflow, fetchImpl = fetch, log = () => {} }) {
     return { myXuid, hostXuid: hostXuid || null, queries, presenceBefore, published, presenceAfter, afterPresence }
   }
 
-  return { queryHandles, getPresence, publishPresence, debug, summarizeHandle, summarizePresence }
+  async function getSession (name) {
+    try {
+      const { headers } = await xboxHeaders(authflow, 107)
+      const url = `https://sessiondirectory.xboxlive.com/serviceconfigs/${MC_SCID}/sessionTemplates/MinecraftLobby/sessions/${encodeURIComponent(name)}`
+      const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(20000) })
+      const data = await readBodySafe(res)
+      if (!res.ok) return { status: res.status, error: JSON.stringify(data).slice(0, 300) }
+      const custom = data?.properties?.custom || {}
+      const system = data?.properties?.system || {}
+      return {
+        status: res.status,
+        system: { joinRestriction: system.joinRestriction ?? null, readRestriction: system.readRestriction ?? null, closed: system.closed ?? null },
+        custom: {
+          hostName: custom.hostName ?? null, worldName: custom.worldName ?? null,
+          Joinability: custom.Joinability ?? null, BroadcastSetting: custom.BroadcastSetting ?? null,
+          MemberCount: custom.MemberCount ?? null, MaxMemberCount: custom.MaxMemberCount ?? null,
+          ownerId: custom.ownerId ?? null, version: custom.version ?? null, protocol: custom.protocol ?? null,
+          supportedConnections: (custom.SupportedConnections || []).map(c => ({ type: c.ConnectionType ?? null, hasNetherNetId: Boolean(c.NetherNetId) }))
+        },
+        memberCount: data?.members ? Object.keys(data.members).length : null
+      }
+    } catch (e) {
+      return { status: null, error: String(e.message || e) }
+    }
+  }
+
+  return { queryHandles, getPresence, publishPresence, debug, getSession, summarizeHandle, summarizePresence }
 }
 
 module.exports = { createSessionClient, MC_SCID }
