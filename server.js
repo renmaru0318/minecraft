@@ -60,6 +60,7 @@ const session = {
   startedAt: null,
   spawnedAt: null,
   authCheck: null, // result of POST /auth/preauth
+  authDiag: null, // result of POST /auth/diag (stepwise, with variants)
   hostGamertag: DEFAULT_HOST,
   udpTest: null
 }
@@ -72,6 +73,65 @@ let preauthPromise = null
 // verifies the account/title combination before bothering with invites.
 // Runs in the background: device-code approval can take minutes, and the
 // Xbox HTTP layer's 15s deadline would abort a join-driven sign-in.
+// Run the Bedrock auth chain step by step so a failure names the exact
+// request that broke (title token vs XSTS vs multiplayer chain vs
+// PlayFab vs franchise services). Step errors keep only the message
+// (status + response body summary); token values are never recorded.
+async function runAuthSteps (authflow, version) {
+  const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1' })
+  const clientX509 = keyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const steps = []
+  const step = async (name, fn) => {
+    const t0 = Date.now()
+    try {
+      const out = await fn()
+      steps.push({ name, ok: true, ms: Date.now() - t0 })
+      return out
+    } catch (e) {
+      const error = String(e && e.message || e).slice(0, 300)
+      steps.push({ name, ok: false, ms: Date.now() - t0, error })
+      const err = new Error(`${name}: ${error}`)
+      err.step = name
+      err.steps = steps
+      throw err
+    }
+  }
+  // Xbox title/user/device -> XSTS for multiplayer.minecraft.net.
+  // A 400 here with no titleToken in cache means title.auth rejected
+  // the request (device type/version or account state).
+  await step('xsts-multiplayer', () => authflow.getXboxToken('https://multiplayer.minecraft.net/'))
+  const chain = await step('chain', () => authflow.getMinecraftBedrockChain(clientX509))
+  await step('playfab', async () => {
+    const pf = await authflow.getPlayfabLogin()
+    if (!pf || !pf.SessionTicket) throw new Error('no PlayFab session ticket')
+  })
+  await step('services', async () => {
+    const svc = await authflow.getMinecraftBedrockServicesToken({ version })
+    if (!svc || !svc.mcToken) throw new Error('no services mcToken')
+  })
+  const token = await step('multiplayer-token', () => authflow.getMinecraftBedrockMultiplayerToken(clientX509, { version }))
+  return { chain, token, steps }
+}
+
+function recordAuthResult (loginData, steps) {
+  let titleId = null
+  try {
+    const payload = JSON.parse(Buffer.from(loginData.chain[1].split('.')[1], 'base64').toString())
+    titleId = payload.extraData?.titleId || null
+  } catch {}
+  session.authCheck = {
+    ok: true,
+    at: Date.now(),
+    chainLength: loginData.chain.length,
+    hasMultiplayerToken: Boolean(loginData.token),
+    titleId,
+    steps
+  }
+  session.phase = 'authenticated'
+  session.deviceCode = null
+  log('[auth] preauth OK, chain titleId=', titleId)
+}
+
 function startPreauth () {
   if (preauthPromise) return { ok: true, already: true, phase: session.phase }
   session.phase = 'connecting'
@@ -79,34 +139,45 @@ function startPreauth () {
   session.lastError = null
   session.authCheck = null
   const authflow = makeAuthflow()
-  const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1' })
-  const clientX509 = keyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
-  preauthPromise = authflow.getMinecraftBedrockToken(clientX509, { version: MC_VERSION })
-    .then((loginData) => {
-      let titleId = null
-      try {
-        const payload = JSON.parse(Buffer.from(loginData.chain[1].split('.')[1], 'base64').toString())
-        titleId = payload.extraData?.titleId || null
-      } catch {}
-      session.authCheck = {
-        ok: true,
-        at: Date.now(),
-        chainLength: loginData.chain.length,
-        hasMultiplayerToken: Boolean(loginData.token),
-        titleId
-      }
-      session.phase = 'authenticated'
-      session.deviceCode = null
-      log('[auth] preauth OK, chain titleId=', titleId)
-    })
+  preauthPromise = runAuthSteps(authflow, MC_VERSION)
+    .then(({ chain, token, steps }) => recordAuthResult({ chain, token }, steps))
     .catch((e) => {
-      session.authCheck = { ok: false, at: Date.now(), error: String(e && e.message || e) }
+      session.authCheck = { ok: false, at: Date.now(), step: e.step || null, error: String(e && e.message || e), steps: e.steps || [] }
       session.lastError = session.authCheck.error
       session.phase = 'error'
       log('[auth] preauth failed:', session.lastError)
     })
     .finally(() => { preauthPromise = null })
   return { ok: true, phase: session.phase, authTitle: AUTH_TITLE }
+}
+
+// Diagnostic variant runner: try flow/deviceType/deviceVersion combos
+// without redeploying. Body: { flow, deviceType, deviceVersion, version,
+// clearXbl: ['deviceToken','titleToken',...], clearCaches: ['mcs','pfb'] }.
+// Result lands in session.authDiag (GET /auth/status).
+function startAuthDiag (opts = {}) {
+  if (preauthPromise) return { ok: true, already: true, phase: session.phase }
+  const removedXbl = authCache.deleteXblKeys(opts.clearXbl || [])
+  const removedCaches = (opts.clearCaches || []).filter(n => authCache.deleteCache(n))
+  session.phase = 'connecting'
+  session.deviceCode = null
+  session.lastError = null
+  session.authDiag = { running: true, at: Date.now(), opts: { flow: opts.flow || AUTH_FLOW, deviceType: opts.deviceType || AUTH_DEVICE_TYPE, deviceVersion: opts.deviceVersion || AUTH_DEVICE_VERSION, version: opts.version || MC_VERSION }, removedXbl, removedCaches }
+  const authflow = makeAuthflow(opts)
+  preauthPromise = runAuthSteps(authflow, opts.version || MC_VERSION)
+    .then(({ chain, token, steps }) => {
+      recordAuthResult({ chain, token }, steps)
+      session.authDiag = { ...session.authDiag, running: false, ok: true, steps }
+    })
+    .catch((e) => {
+      session.authDiag = { ...session.authDiag, running: false, ok: false, step: e.step || null, error: String(e && e.message || e), steps: e.steps || [] }
+      session.authCheck = { ok: false, at: Date.now(), step: e.step || null, error: session.authDiag.error, steps: e.steps || [] }
+      session.lastError = session.authDiag.error
+      session.phase = 'error'
+      log('[auth] diag failed:', session.lastError)
+    })
+    .finally(() => { preauthPromise = null })
+  return { ok: true, phase: session.phase, authDiag: session.authDiag }
 }
 
 core.onQuit = () => disconnect('quit command')
@@ -164,17 +235,24 @@ const AUTH_TITLE = process.env.MC_AUTH_TITLE === 'switch'
 // Device token type must agree with the auth title; prismarine-auth
 // defaults to 'Nintendo' regardless of title.
 const AUTH_DEVICE_TYPE = AUTH_TITLE === Titles.MinecraftNintendoSwitch ? 'Nintendo' : 'Android'
+// Real Android clients send a device version (gophertunnel AndroidConfig:
+// "13"); prismarine-auth defaults to '0.0.0', which title.auth rejects
+// with an empty-body 400 for the Android title.
+const AUTH_DEVICE_VERSION = process.env.MC_DEVICE_VERSION ||
+  (AUTH_DEVICE_TYPE === 'Android' ? '13' : undefined)
+const AUTH_FLOW = process.env.MC_AUTH_FLOW || 'live'
 
-function makeAuthflow () {
+function makeAuthflow (overrides = {}) {
   // Tokens cached under a previous title (pre-tagging caches were issued
   // under the Switch title) must not be reused: they keep presenting the
   // old title to multiplayer.minecraft.net and 401. Clearing forces a
   // fresh device-code sign-in under the current title.
   authCache.ensureTitle(AUTH_TITLE, Titles.MinecraftNintendoSwitch)
   return new Authflow(USERNAME, authCache.factory(), {
-    flow: 'live',
+    flow: overrides.flow || AUTH_FLOW,
     authTitle: AUTH_TITLE,
-    deviceType: AUTH_DEVICE_TYPE
+    deviceType: overrides.deviceType || AUTH_DEVICE_TYPE,
+    deviceVersion: overrides.deviceVersion || AUTH_DEVICE_VERSION
   }, (data) => {
     session.phase = 'waiting_code'
     session.deviceCode = {
@@ -208,6 +286,7 @@ function startJoin (hostGamertag) {
     authflow,
     authTitle: AUTH_TITLE,
     deviceType: AUTH_DEVICE_TYPE,
+    deviceVersion: AUTH_DEVICE_VERSION,
     raknetBackend: 'jsp-raknet',
     skipPing: true,
     world: { pickSession }
@@ -343,6 +422,8 @@ function publicStatus () {
     spawned: core.state.spawned,
     authTitle: AUTH_TITLE,
     authDeviceType: AUTH_DEVICE_TYPE,
+    authDeviceVersion: AUTH_DEVICE_VERSION || null,
+    authFlow: AUTH_FLOW,
     cacheTitle: authCache.cacheTitle(),
     hasCachedTokens: authCache.hasTokens(),
     cacheSeededFrom: authCache.seededFrom,
@@ -391,6 +472,10 @@ const server = http.createServer(async (req, res) => {
         authTitle: AUTH_TITLE,
         cacheTitle: authCache.cacheTitle(),
         authCheck: session.authCheck,
+        authDiag: session.authDiag,
+        authFlow: AUTH_FLOW,
+        authDeviceType: AUTH_DEVICE_TYPE,
+        authDeviceVersion: AUTH_DEVICE_VERSION || null,
         hasCachedTokens: authCache.hasTokens(),
         cacheDirty: authCache.dirty,
         spawnedAt: session.spawnedAt
@@ -428,6 +513,10 @@ const server = http.createServer(async (req, res) => {
       // Issues a device code if needed (GET /auth/status); result lands in
       // authCheck. Verifies the 401-prone multiplayer auth in isolation.
       return sendJson(res, 200, startPreauth())
+    }
+    if (req.method === 'POST' && path === '/auth/diag') {
+      const body = await readBody(req)
+      return sendJson(res, 200, startAuthDiag(body))
     }
     if (req.method === 'POST' && path === '/auth/reauth') {
       // Reset + preauth: fresh device code under the current title

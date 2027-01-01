@@ -87,6 +87,26 @@ class AuthCacheStore {
     return true
   }
 
+  // Drop individual xbl sub-tokens (e.g. a deviceToken minted with a
+  // wrong deviceType/deviceVersion) without losing the live refresh
+  // token, so no new device-code approval is needed.
+  deleteXblKeys (keys) {
+    if (!this.data.xbl) return []
+    const removed = []
+    for (const k of keys || []) {
+      if (k in this.data.xbl) { delete this.data.xbl[k]; removed.push(k) }
+    }
+    if (removed.length) this.markDirty()
+    return removed
+  }
+
+  deleteCache (name) {
+    if (!CACHE_IDS.includes(name) || !(name in this.data)) return false
+    delete this.data[name]
+    this.markDirty()
+    return true
+  }
+
   exportB64 () {
     return Buffer.from(JSON.stringify(this.data), 'utf8').toString('base64')
   }
