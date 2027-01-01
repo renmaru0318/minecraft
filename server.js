@@ -59,10 +59,55 @@ const session = {
   lastError: null,
   startedAt: null,
   spawnedAt: null,
+  authCheck: null, // result of POST /auth/preauth
   hostGamertag: DEFAULT_HOST,
   udpTest: null
 }
 let client = null
+let preauthPromise = null
+
+// Authenticate (device code if needed) and fetch the Minecraft Bedrock
+// login chain + multiplayer token WITHOUT joining a world. This is the
+// exact call that 401s at multiplayer.minecraft.net/authentication, so it
+// verifies the account/title combination before bothering with invites.
+// Runs in the background: device-code approval can take minutes, and the
+// Xbox HTTP layer's 15s deadline would abort a join-driven sign-in.
+function startPreauth () {
+  if (preauthPromise) return { ok: true, already: true, phase: session.phase }
+  session.phase = 'connecting'
+  session.deviceCode = null
+  session.lastError = null
+  session.authCheck = null
+  const authflow = makeAuthflow()
+  const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'secp384r1' })
+  const clientX509 = keyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  preauthPromise = authflow.getMinecraftBedrockToken(clientX509, { version: MC_VERSION })
+    .then((loginData) => {
+      let titleId = null
+      try {
+        const payload = JSON.parse(Buffer.from(loginData.chain[1].split('.')[1], 'base64').toString())
+        titleId = payload.extraData?.titleId || null
+      } catch {}
+      session.authCheck = {
+        ok: true,
+        at: Date.now(),
+        chainLength: loginData.chain.length,
+        hasMultiplayerToken: Boolean(loginData.token),
+        titleId
+      }
+      session.phase = 'authenticated'
+      session.deviceCode = null
+      log('[auth] preauth OK, chain titleId=', titleId)
+    })
+    .catch((e) => {
+      session.authCheck = { ok: false, at: Date.now(), error: String(e && e.message || e) }
+      session.lastError = session.authCheck.error
+      session.phase = 'error'
+      log('[auth] preauth failed:', session.lastError)
+    })
+    .finally(() => { preauthPromise = null })
+  return { ok: true, phase: session.phase, authTitle: AUTH_TITLE }
+}
 
 core.onQuit = () => disconnect('quit command')
 
@@ -345,6 +390,7 @@ const server = http.createServer(async (req, res) => {
         lastError: session.lastError,
         authTitle: AUTH_TITLE,
         cacheTitle: authCache.cacheTitle(),
+        authCheck: session.authCheck,
         hasCachedTokens: authCache.hasTokens(),
         cacheDirty: authCache.dirty,
         spawnedAt: session.spawnedAt
@@ -377,15 +423,20 @@ const server = http.createServer(async (req, res) => {
       log('[auth] cache cleared via /auth/reset, title=', AUTH_TITLE)
       return sendJson(res, 200, { ok: true, authTitle: AUTH_TITLE, hasCachedTokens: authCache.hasTokens() })
     }
+    if (req.method === 'POST' && path === '/auth/preauth') {
+      // Authenticate + fetch Bedrock login chain without joining a world.
+      // Issues a device code if needed (GET /auth/status); result lands in
+      // authCheck. Verifies the 401-prone multiplayer auth in isolation.
+      return sendJson(res, 200, startPreauth())
+    }
     if (req.method === 'POST' && path === '/auth/reauth') {
-      // Reset + immediately start joining, which issues a new device code
+      // Reset + preauth: fresh device code under the current title
       // (read it from GET /auth/status) for the user to approve.
-      const body = await readBody(req)
       disconnect('auth reauth')
       authCache.clear(AUTH_TITLE)
       session.phase = 'idle'
-      log('[auth] reauth: cache cleared, starting join for fresh device code')
-      return sendJson(res, 200, { ...startJoin(body.hostGamertag), authTitle: AUTH_TITLE })
+      log('[auth] reauth: cache cleared, starting preauth for fresh device code')
+      return sendJson(res, 200, startPreauth())
     }
     if (req.method === 'POST' && path === '/udp-test') {
       session.udpTest = await udpTest()
