@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.log
+# auth token caches must never be committed
+*nmp-cache*
+*-cache.json

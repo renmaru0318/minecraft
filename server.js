@@ -1,0 +1,366 @@
+'use strict'
+// Muse Minecraft bot — Render free web service edition.
+//
+// - HTTP control endpoint (secret token required) so Muse can send commands
+//   like "jump" from chat.
+// - Joins a friend's Xbox world (Switch) as the bot account via
+//   bedrock-protocol online auth (device code) + world.pickSession.
+// - Outbound UDP self-test (STUN) to verify WebRTC/NetherNet can work here.
+//
+// Environment variables:
+//   PORT                Render sets this (default 10000)
+//   CONTROL_TOKEN       required secret for all non-health endpoints
+//   MC_USERNAME         bot gamertag (default Muse3959)
+//   MC_VERSION          bedrock version for protocol data (default 1.26.70)
+//   JOIN_HOST_GAMERTAG  whose world to join (default renmaru0318)
+//   AUTH_CACHE_B64      exported auth cache (see auth-cache.js) — secret
+//   CACHE_SYNC_URL / CACHE_SYNC_TOKEN   optional external cache storage
+//   AUTO_JOIN           "1" to start joining as soon as the service boots
+
+const http = require('http')
+const dgram = require('dgram')
+const dns = require('dns')
+const crypto = require('crypto')
+const bedrock = require('bedrock-protocol')
+const { Authflow, Titles } = require('prismarine-auth')
+const { BotCore } = require('./bot-core')
+const { AuthCacheStore } = require('./auth-cache')
+
+const PORT = Number(process.env.PORT || 10000)
+const CONTROL_TOKEN = process.env.CONTROL_TOKEN || ''
+const USERNAME = process.env.MC_USERNAME || 'Muse3959'
+const MC_VERSION = process.env.MC_VERSION || '1.26.70'
+const DEFAULT_HOST = process.env.JOIN_HOST_GAMERTAG || 'renmaru0318'
+
+function log (...args) { console.log(new Date().toISOString(), ...args) }
+
+const core = new BotCore(USERNAME)
+const authCache = new AuthCacheStore().seedFromEnv()
+
+let syncTimer = null
+authCache.onChange = () => {
+  if (!process.env.CACHE_SYNC_URL) return
+  clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => authCache.saveToSyncUrl(), 3000)
+}
+
+const session = {
+  phase: 'idle', // idle | waiting_code | picking_session | connecting | spawned | error | disconnected
+  deviceCode: null, // { userCode, verificationUri, message, expiresAt }
+  sessionsSeen: null, // summaries from pickSession
+  pendingPick: null, // { resolve, sessions, timer }
+  lastError: null,
+  startedAt: null,
+  spawnedAt: null,
+  hostGamertag: DEFAULT_HOST,
+  udpTest: null
+}
+let client = null
+
+core.onQuit = () => disconnect('quit command')
+
+function summarizeSession (s, index) {
+  // Activity-handle shape is not fully documented; extract what we can
+  // without leaking tokens (handles should not contain any).
+  const out = { index }
+  try {
+    out.sessionName = s?.sessionRef?.name ?? null
+    const related = s?.relatedInfo || {}
+    out.ownerXuid = related.ownerXuid ?? related.owner ?? null
+    const custom = s?.customProperties || s?.properties?.custom || {}
+    out.hostName = custom.hostName ?? custom.HostName ?? null
+    out.worldName = custom.worldName ?? custom.name ?? custom.Name ?? null
+    out.memberCount = custom.memberCount ?? null
+    out.maxMemberCount = custom.maxMemberCount ?? null
+    out.keys = Object.keys(s || {})
+    out.relatedKeys = Object.keys(related)
+    out.customKeys = Object.keys(custom)
+  } catch {}
+  return out
+}
+
+function pickSession (sessions) {
+  session.sessionsSeen = sessions.map(summarizeSession)
+  log('[join] sessions seen:', JSON.stringify(session.sessionsSeen))
+  const host = (session.hostGamertag || '').toLowerCase()
+  if (host) {
+    const match = sessions.find(s => JSON.stringify(s).toLowerCase().includes(host))
+    if (match) {
+      log('[join] matched host gamertag', session.hostGamertag)
+      return match
+    }
+    log('[join] no session matched host gamertag', session.hostGamertag)
+  }
+  if (sessions.length === 1) return sessions[0]
+  // Multiple candidates and no match: wait for POST /join/select {index}
+  session.phase = 'picking_session'
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      session.pendingPick = null
+      reject(new Error('session selection timed out (POST /join/select {index} within 180s)'))
+    }, 180000)
+    session.pendingPick = { resolve, reject, sessions, timer }
+  })
+}
+
+function startJoin (hostGamertag) {
+  if (client && ['waiting_code', 'picking_session', 'connecting', 'spawned'].includes(session.phase)) {
+    return { ok: true, already: true, phase: session.phase }
+  }
+  session.hostGamertag = hostGamertag || DEFAULT_HOST
+  session.phase = 'connecting'
+  session.deviceCode = null
+  session.sessionsSeen = null
+  session.lastError = null
+  session.startedAt = Date.now()
+  session.spawnedAt = null
+
+  const authflow = new Authflow(USERNAME, authCache.factory(), {
+    flow: 'live',
+    authTitle: Titles.MinecraftNintendoSwitch
+  }, (data) => {
+    session.phase = 'waiting_code'
+    session.deviceCode = {
+      userCode: data.user_code,
+      verificationUri: data.verification_uri,
+      message: data.message || null,
+      expiresAt: Date.now() + (Number(data.expires_in || 900) * 1000)
+    }
+    log('[auth] device code issued, expires in', data.expires_in, 's')
+  })
+
+  log('[join] creating client as', USERNAME, 'host=', session.hostGamertag, 'cachedTokens=', authCache.hasTokens())
+  client = bedrock.createClient({
+    username: USERNAME,
+    version: MC_VERSION,
+    authflow,
+    raknetBackend: 'jsp-raknet',
+    skipPing: true,
+    world: { pickSession }
+  })
+  core.attach(client)
+
+  client.on('spawn', () => {
+    session.phase = 'spawned'
+    session.spawnedAt = Date.now()
+    session.deviceCode = null
+    setTimeout(() => { try { core.sendChat('こんにちは！Museだよ✨') } catch {} }, 1000)
+    // Persist refreshed tokens right away if sync is configured.
+    if (authCache.dirty) authCache.saveToSyncUrl()
+  })
+  client.on('kick', (p) => {
+    log('[bot] KICK', JSON.stringify(p))
+    session.lastError = 'kicked: ' + JSON.stringify(p).slice(0, 300)
+  })
+  client.on('error', (e) => {
+    log('[bot] ERROR', e && e.message)
+    session.lastError = String(e && e.message || e)
+    if (session.phase !== 'spawned') session.phase = 'error'
+  })
+  client.on('close', () => {
+    log('[bot] close')
+    if (session.phase === 'spawned' || session.phase === 'connecting') session.phase = 'disconnected'
+    core.detach()
+    client = null
+  })
+  return { ok: true, phase: session.phase, hostGamertag: session.hostGamertag }
+}
+
+function disconnect (reason) {
+  log('[join] disconnect:', reason)
+  if (session.pendingPick) {
+    clearTimeout(session.pendingPick.timer)
+    session.pendingPick.reject(new Error('disconnected while picking session'))
+    session.pendingPick = null
+  }
+  try { client && client.close() } catch {}
+  client = null
+  core.detach()
+  session.phase = 'disconnected'
+  session.deviceCode = null
+  return { ok: true, phase: session.phase }
+}
+
+// --- Outbound UDP self-test (STUN binding request) -------------------------
+function udpTest (host = 'stun.l.google.com', port = 19302, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    dns.lookup(host, (dnsErr, address) => {
+      if (dnsErr) return resolve({ ok: false, stage: 'dns', error: dnsErr.code || dnsErr.message })
+      const socket = dgram.createSocket('udp4')
+      const txId = crypto.randomBytes(12)
+      const req = Buffer.alloc(20)
+      req.writeUInt16BE(0x0001, 0) // Binding Request
+      req.writeUInt16BE(0, 2)
+      req.writeUInt32BE(0x2112a442, 4)
+      txId.copy(req, 8)
+      let done = false
+      const finish = (result) => {
+        if (done) return
+        done = true
+        try { socket.close() } catch {}
+        resolve({ ...result, host, address, port, ms: Date.now() - started })
+      }
+      const timer = setTimeout(() => finish({ ok: false, stage: 'timeout', error: `no STUN response in ${timeoutMs}ms (outbound UDP likely blocked/filtered)` }), timeoutMs)
+      socket.on('error', (e) => { clearTimeout(timer); finish({ ok: false, stage: 'socket', error: e.code || e.message }) })
+      socket.on('message', (msg) => {
+        clearTimeout(timer)
+        let mapped = null
+        try {
+          let off = 20
+          while (off + 4 <= msg.length) {
+            const type = msg.readUInt16BE(off)
+            const len = msg.readUInt16BE(off + 2)
+            const val = msg.subarray(off + 4, off + 4 + len)
+            if ((type === 0x0020 || type === 0x0001) && val.length >= 8) {
+              let p = val.readUInt16BE(2)
+              const ip = [val[4], val[5], val[6], val[7]]
+              if (type === 0x0020) { // XOR-MAPPED-ADDRESS
+                p ^= 0x2112
+                const cookie = [0x21, 0x12, 0xa4, 0x42]
+                for (let i = 0; i < 4; i++) ip[i] ^= cookie[i]
+              }
+              mapped = `${ip.join('.')}:${p}`
+            }
+            off += 4 + len + ((4 - (len % 4)) % 4)
+          }
+        } catch {}
+        finish({ ok: true, stage: 'stun-response', mappedAddress: mapped })
+      })
+      socket.send(req, port, address, (e) => {
+        if (e) { clearTimeout(timer); finish({ ok: false, stage: 'send', error: e.code || e.message }) }
+      })
+    })
+  })
+}
+
+// --- HTTP control endpoint --------------------------------------------------
+function tokenOk (req) {
+  if (!CONTROL_TOKEN) return false
+  const header = req.headers.authorization || ''
+  const given = header.startsWith('Bearer ') ? header.slice(7) : (req.headers['x-control-token'] || '')
+  const a = Buffer.from(String(given))
+  const b = Buffer.from(CONTROL_TOKEN)
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+function sendJson (res, code, obj) {
+  res.writeHead(code, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(obj))
+}
+
+function readBody (req) {
+  return new Promise((resolve) => {
+    let body = ''
+    req.on('data', c => { body += c; if (body.length > 65536) req.destroy() })
+    req.on('end', () => {
+      try { resolve(body ? JSON.parse(body) : {}) } catch { resolve({ command: body }) }
+    })
+  })
+}
+
+function publicStatus () {
+  return {
+    ok: true,
+    service: 'muse-minecraft-bot',
+    phase: session.phase,
+    username: USERNAME,
+    hostGamertag: session.hostGamertag,
+    spawned: core.state.spawned,
+    hasCachedTokens: authCache.hasTokens(),
+    cacheSeededFrom: authCache.seededFrom,
+    cacheDirty: authCache.dirty,
+    udpTest: session.udpTest,
+    uptimeSec: Math.floor(process.uptime())
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost')
+  const path = url.pathname
+
+  // Public health check (also wakes a sleeping free service). No secrets.
+  if (req.method === 'GET' && (path === '/' || path === '/health')) {
+    return sendJson(res, 200, { ok: true, service: 'muse-minecraft-bot', phase: session.phase })
+  }
+
+  if (!CONTROL_TOKEN) {
+    return sendJson(res, 503, { ok: false, error: 'CONTROL_TOKEN env var is not set; refusing all control requests' })
+  }
+  if (!tokenOk(req)) {
+    return sendJson(res, 401, { ok: false, error: 'unauthorized' })
+  }
+
+  try {
+    if (req.method === 'GET' && path === '/status') {
+      return sendJson(res, 200, { ...publicStatus(), bot: core.status(), lastError: session.lastError, sessionsSeen: session.sessionsSeen })
+    }
+    if (req.method === 'POST' && path === '/command') {
+      const body = await readBody(req)
+      const result = core.handleCommand(body.command ?? '')
+      return sendJson(res, 200, { ok: true, result, phase: session.phase })
+    }
+    if (req.method === 'POST' && (path === '/auth/start' || path === '/join')) {
+      const body = await readBody(req)
+      return sendJson(res, 200, startJoin(body.hostGamertag))
+    }
+    if (req.method === 'GET' && path === '/auth/status') {
+      return sendJson(res, 200, {
+        ok: true,
+        phase: session.phase,
+        deviceCode: session.deviceCode,
+        sessionsSeen: session.sessionsSeen,
+        lastError: session.lastError,
+        hasCachedTokens: authCache.hasTokens(),
+        cacheDirty: authCache.dirty,
+        spawnedAt: session.spawnedAt
+      })
+    }
+    if (req.method === 'POST' && path === '/join/select') {
+      const body = await readBody(req)
+      if (!session.pendingPick) return sendJson(res, 409, { ok: false, error: 'no session selection pending', sessionsSeen: session.sessionsSeen })
+      const idx = Number(body.index)
+      const picked = session.pendingPick.sessions[idx]
+      if (!picked) return sendJson(res, 400, { ok: false, error: 'bad index', sessionsSeen: session.sessionsSeen })
+      clearTimeout(session.pendingPick.timer)
+      const resolve = session.pendingPick.resolve
+      session.pendingPick = null
+      session.phase = 'connecting'
+      resolve(picked)
+      return sendJson(res, 200, { ok: true, picked: idx })
+    }
+    if (req.method === 'POST' && path === '/disconnect') {
+      return sendJson(res, 200, disconnect('http request'))
+    }
+    if (req.method === 'POST' && path === '/udp-test') {
+      session.udpTest = await udpTest()
+      log('[udp-test]', JSON.stringify(session.udpTest))
+      return sendJson(res, 200, { ok: true, udpTest: session.udpTest })
+    }
+    if (req.method === 'GET' && path === '/auth/cache/export') {
+      // Contains refresh tokens. Only reachable with CONTROL_TOKEN.
+      // Paste the value into Render env AUTH_CACHE_B64 so the next boot
+      // skips device-code approval. Never commit it to Git.
+      return sendJson(res, 200, {
+        ok: true,
+        warning: 'secret: contains refresh tokens. Put in Render env AUTH_CACHE_B64 only.',
+        AUTH_CACHE_B64: authCache.exportB64()
+      })
+    }
+    return sendJson(res, 404, { ok: false, error: 'not found' })
+  } catch (e) {
+    log('[http] error', e && e.stack || e)
+    return sendJson(res, 500, { ok: false, error: String(e && e.message || e) })
+  }
+})
+
+server.listen(PORT, '0.0.0.0', async () => {
+  log(`[control] listening on 0.0.0.0:${PORT} username=${USERNAME} host=${DEFAULT_HOST} tokenSet=${Boolean(CONTROL_TOKEN)}`)
+  await authCache.loadFromSyncUrl()
+  session.udpTest = await udpTest()
+  log('[udp-test] boot:', JSON.stringify(session.udpTest))
+  if (process.env.AUTO_JOIN === '1') startJoin()
+})
+
+process.on('SIGTERM', () => { disconnect('SIGTERM'); server.close(); setTimeout(() => process.exit(0), 300) })
+process.on('SIGINT', () => { disconnect('SIGINT'); server.close(); setTimeout(() => process.exit(0), 300) })
