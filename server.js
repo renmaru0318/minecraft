@@ -110,10 +110,17 @@ function pickSession (sessions) {
   })
 }
 
+// Switch title auth can 401 at /multiplayer/bedrock/authentication for an
+// account with no Minecraft entitlement on Switch. Android title is the
+// usual bot identity and cross-plays with a Switch host fine.
+const AUTH_TITLE = process.env.MC_AUTH_TITLE === 'switch'
+  ? Titles.MinecraftNintendoSwitch
+  : Titles.MinecraftAndroid
+
 function makeAuthflow () {
   return new Authflow(USERNAME, authCache.factory(), {
     flow: 'live',
-    authTitle: Titles.MinecraftNintendoSwitch
+    authTitle: AUTH_TITLE
   }, (data) => {
     session.phase = 'waiting_code'
     session.deviceCode = {
@@ -145,6 +152,7 @@ function startJoin (hostGamertag) {
     username: USERNAME,
     version: MC_VERSION,
     authflow,
+    authTitle: AUTH_TITLE,
     raknetBackend: 'jsp-raknet',
     skipPing: true,
     world: { pickSession }
