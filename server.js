@@ -157,6 +157,13 @@ function startPreauth () {
 // Result lands in session.authDiag (GET /auth/status).
 function startAuthDiag (opts = {}) {
   if (preauthPromise) return { ok: true, already: true, phase: session.phase }
+  // SISU flow reads its MSA token from the 'sisu' cache slot while live
+  // flow uses 'live'; the token format is identical, so seed one from
+  // the other to avoid a fresh device-code approval.
+  if (opts.seedSisuFromLive && authCache.data.live && !authCache.data.sisu) {
+    authCache.data.sisu = structuredClone(authCache.data.live)
+    authCache.markDirty()
+  }
   const removedXbl = authCache.deleteXblKeys(opts.clearXbl || [])
   const removedCaches = (opts.clearCaches || []).filter(n => authCache.deleteCache(n))
   session.phase = 'connecting'
