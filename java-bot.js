@@ -52,6 +52,8 @@ class JavaBot {
     this.systemMessages = []
     this.lastDeathAt = null
     this.onQuit = null
+    this.openWindow = null
+    this.windowOpen = false // while a window is open, follow must not approach
     this.detour = null // { side:'left'|'right', until, tries }
     this.lastMovePos = null
     this.lastMoveAt = 0
@@ -114,6 +116,13 @@ class JavaBot {
       })
     } catch (e) { this.note('velocity hook failed: ' + e.message) }
     bot.once('login', () => this.note(`login ok version=${bot.version}`))
+    bot.on('windowOpen', (window) => {
+      this.openWindow = window
+      this.windowOpen = true
+      // Opening a table/chest: stay put, do not walk toward the user.
+      this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
+    })
+    bot.on('windowClose', () => { this.openWindow = null; this.windowOpen = false })
 
     bot.once('spawn', () => {
       this.phase = 'spawned'
@@ -203,12 +212,16 @@ class JavaBot {
         username: e.username || null,
         position: roundPos(e.position),
         distance: me ? round1(me.position.distanceTo(e.position)) : null,
-        health: e.health ?? null
+        health: e.health ?? null,
+        sneaking: Boolean(e.crouching || (e.metadata && (e.metadata[0] & 0x02)) || (e.metadata && e.metadata[6] === 5)),
+        sprinting: Boolean(e.metadata && (e.metadata[0] & 0x08)),
+        pose: e.metadata ? (e.metadata[6] ?? null) : null,
+        heldItem: e.heldItem ? e.heldItem.name : null
       }))
       .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9))
   }
 
-  nearestEntity (filter, { playersOnly = false, hostileOnly = false, excludePlayers = false } = {}) {
+  nearestEntity (filter, { playersOnly = false, hostileOnly = false, excludePlayers = false, maxDistance = Infinity } = {}) {
     if (!this.bot) return null
     const me = this.bot.entity
     let best = null
@@ -220,7 +233,7 @@ class JavaBot {
       if (hostileOnly && !isHostile(e)) continue
       if (filter && !`${e.name || ''} ${e.username || ''}`.toLowerCase().includes(filter.toLowerCase())) continue
       const d = me.position.distanceTo(e.position)
-      if (d < bestDist) { bestDist = d; best = e }
+      if (d <= maxDistance && d < bestDist) { bestDist = d; best = e }
     }
     return best ? { entity: best, distance: bestDist } : null
   }
@@ -337,6 +350,11 @@ class JavaBot {
     let tick = 0
     this.followTimer = setInterval(async () => {
       if (!this.spawned || !this.follow) return
+      if (this.windowOpen) {
+        // A window (crafting table etc.) is open: do not come closer.
+        this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
+        return
+      }
       tick++
       const t = this.nearestEntity(null, { playersOnly: true })
       if (!t) {
@@ -390,35 +408,58 @@ class JavaBot {
 
   startCombat (filter, lowHealth) {
     if (filter && filter.toLowerCase() === 'player') return 'combat never targets players'
+    // "Nearby" means within 5 blocks: never chase far-away mobs.
+    const first = this.nearestEntity(filter, { hostileOnly: true, maxDistance: 5 })
+    if (!first) return `no hostile mob within 5m${filter ? ' matching ' + filter : ''}`
     this.stopCombat()
-    this.combat = { filter: filter || null, lowHealth: lowHealth || 0, startedAt: Date.now(), attacks: 0 }
+    this.combat = { filter: filter || null, lowHealth: lowHealth || 0, startedAt: Date.now(), attacks: 0, targetId: first.entity.id }
     let lastAttack = 0
+    let tick = 0
     this.combatTimer = setInterval(async () => {
       if (!this.spawned || !this.combat) return
+      tick++
       if (this.combat.lowHealth && this.bot.health != null && this.bot.health <= this.combat.lowHealth) {
         this.lastCombatResult = `retreated at health ${this.bot.health}`
         this.stopCombat('low health')
         this.doFlee(3)
         return
       }
-      const t = this.nearestEntity(this.combat.filter, { hostileOnly: true })
-      if (!t) {
-        this.lastCombatResult = `target gone after ${this.combat.attacks} attacks`
-        this.stopCombat('target gone')
+      // Stick to the locked target (no target switching = no spinning);
+      // only acquire a new one within 5m when it is gone.
+      let target = Object.values(this.bot.entities || {}).find(e => e && e.id === this.combat.targetId && e.position && isHostile(e))
+      if (!target) {
+        const next = this.nearestEntity(this.combat.filter, { hostileOnly: true, maxDistance: 5 })
+        if (!next) {
+          this.lastCombatResult = `target gone after ${this.combat.attacks} attacks`
+          this.stopCombat('target gone')
+          this.clearControls()
+          return
+        }
+        target = next.entity
+        this.combat.targetId = target.id
+      }
+      const distance = this.bot.entity.position.distanceTo(target.position)
+      if (distance > 10) { // knocked/ran too far: do not chase across the map
+        this.lastCombatResult = `target too far (${round1(distance)}m) after ${this.combat.attacks} attacks`
+        this.stopCombat('target too far')
         this.clearControls()
         return
       }
-      // Face the mob (not the user), smoothly.
-      try { await this.lookAtEntity(t.entity) } catch {}
-      this.setControl('forward', t.distance > 3)
-      this.setControl('sprint', t.distance > 6)
-      if (t.distance <= 3.4 && Date.now() - lastAttack >= 600) {
+      // Face the mob (not the user), smoothly, every other tick.
+      if (tick % 2 === 0) { try { await this.lookAtEntity(target) } catch {} }
+      this.checkStuck(distance > 3)
+      this.applyDetour()
+      this.setControl('forward', distance > 3)
+      this.setControl('back', distance < 1.6)
+      this.setControl('sprint', false)
+      if (distance > 3 && this.bot.entity.onGround && this.bot.blockAtCursor(1.2)) this.doJump()
+      if (distance <= 3.4 && Date.now() - lastAttack >= 600) {
         lastAttack = Date.now()
         this.combat.attacks++
-        try { this.bot.attack(t.entity) } catch {}
+        try { await this.lookAtEntity(target, true); this.bot.attack(target) } catch {}
       }
     }, 200)
-    return `combat started${filter ? ' vs ' + filter : ''}`
+    return `combat started${filter ? ' vs ' + filter : ''} vs ${first.entity.name} at ${round1(first.distance)}m`
   }
 
   stopCombat (why) {
@@ -611,19 +652,189 @@ class JavaBot {
     return resultName
   }
 
-  async craftByName (name, count = 1) {
-    const item = this.bot.registry?.itemsByName?.[name]
-    if (!item) return `unknown item ${name}`
-    const recipes = this.bot.recipesFor(item.id, null, count, null)
-    if (!recipes.length) return `no recipe / not enough materials for ${name}`
-    await this.bot.craft(recipes[0], count, null)
-    return `crafted ${name} x${count}`
+  itemNameById (id) {
+    return this.bot.registry?.items?.[id]?.name || this.bot.registry?.itemsByName?.[id]?.name || String(id)
   }
 
-  // craft crafting_table: logs -> planks -> table, chopping if needed.
+  countById (id) {
+    return this.bot.inventory.items().filter(i => i.type === id).reduce((a, i) => a + i.count, 0)
+  }
+
+  chooseRecipe (item) {
+    const recipes = this.bot.recipesAll ? this.bot.recipesAll(item.id, null, true) : []
+    if (!recipes.length) return null
+    const scored = recipes.map(recipe => {
+      let missing = 0
+      for (const d of recipe.delta || []) {
+        if (d.count < 0) missing += Math.max(0, -d.count - this.countById(d.id))
+      }
+      // Prefer recipes using materials already in hand (e.g. jungle planks).
+      return { recipe, missing }
+    }).sort((a, b) => a.missing - b.missing)
+    return scored[0].recipe
+  }
+
+  async ensureIngredient (id, need, depth = 0) {
+    if (this.countById(id) >= need || depth > 4) return this.countById(id) >= need
+    const name = this.itemNameById(id)
+    if (/_planks$/.test(name)) {
+      // Make planks from any log (chop first if we have none).
+      while (this.countById(id) < need) {
+        if (this.countItem(/(_log|_stem)$/) < 1) {
+          const r = await this.doChop(1)
+          log('[java] craft ensure planks chop:', r)
+          if (this.countItem(/(_log|_stem)$/) < 1) break
+        }
+        const made = await this.manualCraft(/(_log|_stem)$/, [1])
+        if (!made) break
+        // manualCraft may make a different plank type than the recipe
+        // variant wanted; that is fine, chooseRecipe re-scores after.
+        if (made !== name) break
+      }
+      return this.countById(id) >= need
+    }
+    // Generic prerequisite (stick, etc.): craft it, recursively.
+    const before = this.countById(id)
+    const r = await this.doCraftInternal(name, depth + 1)
+    log('[java] craft ensure', name, r)
+    return this.countById(id) >= need || this.countById(id) > before
+  }
+
+  async openCraftingTable () {
+    if (this.openWindow && String(this.openWindow.type).includes('crafting')) return this.openWindow
+    const tableId = this.bot.registry?.blocksByName?.crafting_table?.id
+    let block = tableId != null ? this.bot.findBlock({ matching: tableId, maxDistance: 24 }) : null
+    if (!block && this.countItem(/^crafting_table$/) > 0) {
+      const placed = await this.doPlaceItem('crafting_table')
+      log('[java] craft place table:', placed)
+      block = tableId != null ? this.bot.findBlock({ matching: tableId, maxDistance: 24 }) : null
+    }
+    if (!block) return null
+    if (this.bot.entity.position.distanceTo(block.position) > 3.5) {
+      await this.doGoto(block.position.x, block.position.y, block.position.z, 2.4)
+    }
+    this.clearControls()
+    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
+    const window = await this.bot.openBlock(block)
+    this.openWindow = window
+    this.windowOpen = true
+    this.clearControls()
+    return window
+  }
+
+  // Generic manual crafting (2x2 inventory or 3x3 table) by window
+  // clicks, following the recipe shape. bot.craft() times out through
+  // ViaVersion on this server, so clicks are done by hand with waits.
+  async manualCraftRecipe (recipe, useTable) {
+    const bot = this.bot
+    const window = useTable ? await this.openCraftingTable() : bot.inventory
+    if (!window) return null
+    const width = useTable ? 3 : 2
+    const gridSlots = []
+    for (let i = 1; i <= width * width; i++) gridSlots.push(i)
+    try {
+      for (const slot of gridSlots) {
+        if (window.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+      }
+      if (window.selectedItem) {
+        const empty = window.firstEmptySlotRange(window.inventoryStart, window.inventoryEnd)
+        if (empty !== null) await bot.clickWindow(empty, 0, 0)
+        await sleep(200)
+      }
+      const placements = []
+      if (recipe.inShape) {
+        recipe.inShape.forEach((row, y) => row.forEach((ing, x) => {
+          if (ing && ing.id !== -1) placements.push({ slot: 1 + x + width * y, id: ing.id, count: ing.count || 1 })
+        }))
+      } else if (recipe.ingredients) {
+        recipe.ingredients.forEach((ing, i) => {
+          if (ing && ing.id !== -1) placements.push({ slot: gridSlots[i], id: ing.id, count: ing.count || 1 })
+        })
+      }
+      // Group by ingredient so each stack is picked up once.
+      const byId = new Map()
+      for (const pl of placements) {
+        if (!byId.has(pl.id)) byId.set(pl.id, [])
+        byId.get(pl.id).push(pl)
+      }
+      for (const [id, pls] of byId) {
+        const source = window.findInventoryItem(id, null)
+        if (!source) throw new Error(`missing ingredient ${this.itemNameById(id)}`)
+        const sourceSlot = source.slot
+        await bot.clickWindow(sourceSlot, 0, 0)
+        await sleep(250)
+        for (const pl of pls) {
+          for (let k = 0; k < pl.count; k++) {
+            await bot.clickWindow(pl.slot, 1, 0) // right-click: place 1
+            await sleep(250)
+          }
+        }
+        if (window.selectedItem) { await bot.clickWindow(sourceSlot, 0, 0); await sleep(250) }
+      }
+      let result = null
+      for (let i = 0; i < 10; i++) {
+        result = window.slots[0]
+        if (result) break
+        await sleep(250)
+      }
+      if (!result) {
+        for (const slot of gridSlots) {
+          if (window.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+        }
+        return null
+      }
+      const resultName = result.name
+      const resultCount = result.count
+      await bot.clickWindow(0, 0, 1) // shift-click result into inventory
+      await sleep(500)
+      return { name: resultName, count: resultCount }
+    } finally {
+      if (useTable && window !== bot.inventory) {
+        try { await bot.closeWindow(window) } catch {}
+        this.openWindow = null
+        this.windowOpen = false
+      }
+    }
+  }
+
+  async doCraftInternal (name, depth = 0) {
+    const item = this.bot.registry?.itemsByName?.[name]
+    if (!item) return `unknown item ${name}`
+    let recipe = this.chooseRecipe(item)
+    if (!recipe) return `no recipe for ${name}`
+    // Make missing prerequisites first (logs -> planks -> sticks ...),
+    // then re-choose the variant matching what we now hold.
+    for (const d of recipe.delta || []) {
+      if (d.count < 0 && this.countById(d.id) < -d.count) {
+        await this.ensureIngredient(d.id, -d.count, depth)
+      }
+    }
+    recipe = this.chooseRecipe(item) || recipe
+    const missing = (recipe.delta || []).filter(d => d.count < 0 && this.countById(d.id) < -d.count)
+    if (missing.length) {
+      return `not enough materials for ${name}: ` +
+        missing.map(d => `${this.itemNameById(d.id)} ${this.countById(d.id)}/${-d.count}`).join(', ')
+    }
+    const tableNearby = Boolean(this.bot.findBlock({
+      matching: this.bot.registry?.blocksByName?.crafting_table?.id, maxDistance: 24
+    }))
+    const useTable = Boolean(recipe.requiresTable || tableNearby ||
+      (recipe.inShape && (recipe.inShape.length > 2 || recipe.inShape.some(r => r.length > 2))))
+    const made = await this.manualCraftRecipe(recipe, useTable)
+    if (!made) return `manual craft failed for ${name} (no result${useTable ? ', table' : ''})`
+    return `crafted ${made.name} x${made.count}${useTable ? ' at crafting table' : ''}`
+  }
+
+  // craft <name>: generic, with prerequisites. crafting_table and
+  // planks keep their fast manual paths.
   async doCraft (name) {
-    const alias = { table: 'crafting_table', '作業台': 'crafting_table', planks: null }
-    let target = alias[name] !== undefined ? alias[name] : name
+    const alias = {
+      table: 'crafting_table', '作業台': 'crafting_table', planks: null,
+      '棒': 'stick', '木のツルハシ': 'wooden_pickaxe', pickaxe: 'wooden_pickaxe'
+    }
+    const target = alias[name] !== undefined ? alias[name] : name
+    const wasFollowing = this.follow
+    if (wasFollowing) this.stopFollow()
     try {
       if (target === 'crafting_table') {
         if (this.countItem(/_planks$/) < 4) {
@@ -631,8 +842,6 @@ class JavaBot {
             const r = await this.doChop(1)
             log('[java] craft auto-chop:', r)
           }
-          const logItem = this.bot.inventory.items().find(i => /(_log|_stem)$/.test(i.name))
-          if (!logItem) return 'no log available to make planks'
           const made = await this.manualCraft(/(_log|_stem)$/, [1])
           if (!made) return 'manual planks craft failed (no result)'
         }
@@ -640,14 +849,16 @@ class JavaBot {
         return made === 'crafting_table' ? 'crafted crafting_table x1' : `manual table craft failed (result=${made})`
       }
       if (!target) { // planks from any log
-        const logItem = this.bot.inventory.items().find(i => /(_log|_stem)$/.test(i.name))
-        if (!logItem) return 'no log in inventory'
+        if (this.countItem(/(_log|_stem)$/) < 1) return 'no log in inventory'
         const made = await this.manualCraft(/(_log|_stem)$/, [1])
         return made ? `crafted ${made}` : 'manual planks craft failed'
       }
-      return await this.craftByName(target, 1)
+      return await this.doCraftInternal(target, 0)
     } catch (e) {
       return `craft failed: ${e.message}`
+    } finally {
+      this.windowOpen = Boolean(this.openWindow)
+      if (wasFollowing && this.spawned) this.startFollow()
     }
   }
 
@@ -658,18 +869,52 @@ class JavaBot {
     if (!item) return `no ${name} in inventory`
     const wasFollowing = this.follow
     if (wasFollowing) this.stopFollow()
+    this.clearControls()
     try {
       await this.bot.equip(item, 'hand')
+      await sleep(300)
+      const Vec3 = require('vec3')
       const me = this.bot.entity.position.floored()
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
-        const ref = this.bot.blockAt(me.offset(dx, -1, dz))
-        const above = this.bot.blockAt(me.offset(dx, 0, dz))
-        if (!ref || ref.name === 'air' || !above || above.name !== 'air') continue
-        await this.aimAt(ref.position.offset(0.5, 1, 0.5))
-        await this.bot.placeBlock(ref, { x: 0, y: 1, z: 0 })
-        return `placed ${item.name} at ${me.x + dx},${me.y},${me.z + dz}`
+      const candidates = []
+      for (let r = 1; r <= 2; r++) {
+        for (let dx = -r; dx <= r; dx++) {
+          for (let dz = -r; dz <= r; dz++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
+            candidates.push([dx, dz])
+          }
+        }
       }
-      return `no empty ground spot next to me to place ${item.name}`
+      let lastError = null
+      for (const [dx, dz] of candidates) {
+        const targetPos = me.offset(dx, 0, dz)
+        const ref = this.bot.blockAt(me.offset(dx, -1, dz))
+        const above = this.bot.blockAt(targetPos)
+        if (!ref || ref.name === 'air' || ref.boundingBox !== 'block') continue
+        if (!above || !(above.name === 'air' || above.name.endsWith('_grass') || above.name === 'snow')) continue
+        // Nobody (user/bot/mob) standing in the target cell.
+        const occupied = Object.values(this.bot.entities || {}).some(e => e && e.position &&
+          Math.floor(e.position.x) === targetPos.x && Math.floor(e.position.z) === targetPos.z &&
+          e.position.y > targetPos.y - 1 && e.position.y < targetPos.y + 2)
+        if (occupied) continue
+        // Aim at the top face until the cursor really is on the ref block.
+        let aimed = false
+        for (const [ox, oz] of [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7]]) {
+          await this.aimAt(ref.position.offset(ox, 1, oz))
+          const cursor = this.bot.blockAtCursor(4.5)
+          if (cursor && cursor.position.equals(ref.position)) { aimed = true; break }
+        }
+        if (!aimed) continue
+        try {
+          await this.bot.placeBlock(ref, new Vec3(0, 1, 0))
+        } catch (e) { lastError = e.message; continue }
+        await sleep(400)
+        const placed = this.bot.blockAt(targetPos)
+        if (placed && placed.name === item.name) {
+          return `placed ${item.name} at ${targetPos.x},${targetPos.y},${targetPos.z}`
+        }
+        lastError = `server refused to place ${item.name} at (${targetPos.x}, ${targetPos.y}, ${targetPos.z})`
+      }
+      return `place failed: ${lastError || `no empty ground spot next to me to place ${item.name}`}`
     } catch (e) {
       return `place failed: ${e.message}`
     } finally {
@@ -715,18 +960,22 @@ class JavaBot {
     if (this.bot.entity.position.distanceTo(block.position) > 3.5) {
       await this.doGoto(block.position.x, block.position.y, block.position.z, 2.4)
     }
+    this.clearControls()
     await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
     if (name.includes('chest') || name.includes('barrel') || name.includes('shulker')) {
       this.openWindow = await this.bot.openChest(block)
     } else {
       this.openWindow = await this.bot.openBlock(block)
     }
+    this.windowOpen = true
+    this.clearControls() // stay here while open; follow must not approach
     return `opened ${block.name}`
   }
 
   doCloseWindow () {
-    try { this.openWindow && this.openWindow.close() } catch {}
+    try { this.openWindow && this.bot.closeWindow(this.openWindow) } catch {}
     this.openWindow = null
+    this.windowOpen = false
     return 'closed window'
   }
 
@@ -901,6 +1150,8 @@ class JavaBot {
       health: bot?.health ?? null,
       food: bot?.food ?? null,
       follow: this.follow,
+      windowOpen: this.windowOpen,
+      heldItem: bot?.heldItem ? bot.heldItem.name : null,
       combat: this.combat ? { filter: this.combat.filter, attacks: this.combat.attacks } : null,
       lastCombatResult: this.lastCombatResult,
       entities: this.entityList().slice(0, 20),
