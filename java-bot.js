@@ -610,17 +610,27 @@ class JavaBot {
       }
       if (!ids.length) return 'stone block types unknown'
       const badBelow = new Set(['air', 'cave_air', 'void_air', 'lava', 'water'])
-      while (cobbleCount() - before < want && dug < want * 4 && this.spawned) {
+      let attempts = 0
+      while (cobbleCount() - before < want && dug < want * 4 && attempts < 12 && this.spawned) {
+        attempts++
         const me = bot.entity.position
         const user = this.nearestEntity(null, { playersOnly: true })
-        const positions = bot.findBlocks({ matching: ids, maxDistance: 24, count: 40 }) || []
+        const positions = bot.findBlocks({ matching: ids, maxDistance: 48, count: 80 }) || []
         const candidates = positions
           .map(p => ({ p, block: bot.blockAt(p) }))
           .filter(({ p, block }) => {
             if (!block || !/^(stone|cobblestone|deepslate)$/.test(block.name)) return false
             if (tried.has(`${p.x},${p.y},${p.z}`)) return false
-            // Prefer foot level: not far above/below our feet.
-            if (p.y > me.y + 1 || p.y < me.y - 4) return false
+            // Prefer foot level, but allow exposed stone on a bank/cliff.
+            if (p.y > me.y + 6 || p.y < me.y - 12) return false
+            // Only exposed stone (a face we can actually see/reach),
+            // not stone buried under dirt.
+            const exposed = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]
+              .some(d => {
+                const n = bot.blockAt(p.offset(d[0], d[1], d[2]))
+                return n && (n.name === 'air' || n.name === 'cave_air' || n.name === 'water')
+              })
+            if (!exposed) return false
             // Never dig the block the user is standing on.
             if (user) {
               const up = user.entity.position
