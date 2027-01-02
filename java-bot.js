@@ -316,7 +316,7 @@ class JavaBot {
   }
 
   inventoryList () {
-    if (!this.bot) return []
+    if (!this.bot || !this.bot.inventory) return []
     return this.bot.inventory.items().map(i => ({ name: i.name, count: i.count, slot: i.slot }))
   }
 
