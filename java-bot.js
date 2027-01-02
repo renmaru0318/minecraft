@@ -59,6 +59,15 @@ class JavaBot {
     this.lastMovePos = null
     this.lastMoveAt = 0
     this.diag = [] // recent connection events for /status debugging
+    this.manualDisconnect = false
+    this.reconnectTimer = null
+    this.reconnects = 0
+    this.safetyTimer = null
+    this.inWater = false
+    this.wantFollow = false // resume follow after death/reconnect
+    this.lastKnockback = null
+    this.eating = false
+    this.lastAction = null
   }
 
   note (msg) {
@@ -71,6 +80,7 @@ class JavaBot {
     if (this.bot && ['connecting', 'spawned'].includes(this.phase)) {
       return { ok: true, already: true, phase: this.phase, target: this.target }
     }
+    this.manualDisconnect = false
     const mineflayer = require('mineflayer')
     const name = String(username || this.username || 'Muse').slice(0, 16)
     this.target = { host, port: Number(port), username: name, version: version || null }
@@ -112,7 +122,17 @@ class JavaBot {
     try {
       bot._client.on('entity_velocity', (packet) => {
         if (bot.entity && packet.entityId === bot.entity.id && packet.velocity) {
+          const before = bot.entity.position.clone()
           bot.entity.velocity.set(packet.velocity.x, packet.velocity.y, packet.velocity.z)
+          const kb = {
+            at: Date.now(),
+            velocity: { x: round1(packet.velocity.x * 100) / 100, y: round1(packet.velocity.y * 100) / 100, z: round1(packet.velocity.z * 100) / 100 },
+            from: roundPos(before), moved: null
+          }
+          this.lastKnockback = kb
+          setTimeout(() => {
+            try { kb.moved = round1(bot.entity.position.distanceTo(before)); kb.to = roundPos(bot.entity.position) } catch {}
+          }, 600)
         }
       })
     } catch (e) { this.note('velocity hook failed: ' + e.message) }
@@ -125,11 +145,14 @@ class JavaBot {
     })
     bot.on('windowClose', () => { this.openWindow = null; this.windowOpen = false })
 
-    bot.once('spawn', () => {
+    bot.on('spawn', () => {
+      const first = this.phase !== 'spawned'
       this.phase = 'spawned'
       this.spawnedAt = Date.now()
       log('[java] SPAWNED at', JSON.stringify(bot.entity?.position), 'version=', bot.version)
-      setTimeout(() => { try { bot.chat('こんにちは！Museだよ✨') } catch {} }, 1000)
+      this.startSafety()
+      if (first) setTimeout(() => { try { bot.chat('こんにちは！Museだよ✨') } catch {} }, 800)
+      if (this.wantFollow && !this.follow) setTimeout(() => { if (this.spawned) this.startFollow() }, 1200)
     })
     bot.on('chat', (from, message) => {
       log('[java] chat:', from, message)
@@ -169,13 +192,29 @@ class JavaBot {
       log('[java] end', reason || '')
       this.note('end ' + String(reason || ''))
       if (this.phase === 'spawned' || this.phase === 'connecting') this.phase = 'disconnected'
+      const wasFollowing = this.follow
       this.clearTimers()
+      if (wasFollowing) this.wantFollow = true
       if (this.bot === bot) this.bot = null
+      // Auto-reconnect (server restart / network drop), unless quit was manual.
+      if (!this.manualDisconnect && this.target && !this.reconnectTimer) {
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null
+          if (!this.manualDisconnect && !this.spawned && this.target) {
+            this.reconnects++
+            this.note(`auto-reconnect #${this.reconnects}`)
+            try { this.connect(this.target) } catch (e) { this.note('reconnect failed ' + e.message) }
+          }
+        }, 6000)
+      }
     })
     return { ok: true, phase: this.phase, target: this.target }
   }
 
   disconnect (reason = 'disconnect') {
+    this.manualDisconnect = true
+    this.wantFollow = false
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null }
     log('[java] disconnect:', reason)
     this.clearTimers()
     try { this.bot && this.bot.quit() } catch {}
@@ -185,6 +224,7 @@ class JavaBot {
   }
 
   clearTimers () {
+    if (this.safetyTimer) { clearInterval(this.safetyTimer); this.safetyTimer = null }
     if (this.followTimer) { clearInterval(this.followTimer); this.followTimer = null }
     if (this.moveTimer) { clearTimeout(this.moveTimer); this.moveTimer = null }
     this.stopCombat()
@@ -259,9 +299,9 @@ class JavaBot {
     while (dyaw < -Math.PI) dyaw += Math.PI * 2
     const dpitch = pitch - this.bot.entity.pitch
     if (Math.abs(dyaw) < 0.02 && Math.abs(dpitch) < 0.02) return
-    const step = 0.35 // max radians per call
-    const nyaw = this.bot.entity.yaw + Math.max(-step, Math.min(step, dyaw * 0.6))
-    const npitch = this.bot.entity.pitch + Math.max(-step, Math.min(step, dpitch * 0.6))
+    const step = 0.22 // max radians per call
+    const nyaw = this.bot.entity.yaw + Math.max(-step, Math.min(step, dyaw * 0.45))
+    const npitch = this.bot.entity.pitch + Math.max(-step, Math.min(step, dpitch * 0.45))
     await this.bot.look(nyaw, npitch, true)
   }
 
@@ -278,10 +318,10 @@ class JavaBot {
       const pitch = Math.atan2(dy, Math.hypot(dx, dz))
       if (Math.abs(dyaw) < 0.03 && Math.abs(pitch - this.bot.entity.pitch) < 0.03) break
       await this.smoothLookAt(point)
-      await sleep(120)
+      await sleep(60)
     }
     await this.smoothLookAt(point, true)
-    await sleep(300)
+    await sleep(120)
   }
 
   async lookAtEntity (e, force = false) {
@@ -347,6 +387,7 @@ class JavaBot {
 
   startFollow () {
     this.follow = true
+    this.wantFollow = true
     if (this.followTimer) clearInterval(this.followTimer)
     let tick = 0
     this.followTimer = setInterval(async () => {
@@ -367,7 +408,12 @@ class JavaBot {
       const d = t.distance
       this.checkStuck(d > 2.2)
       this.applyDetour()
-      this.setControl('forward', d > 2.2)
+      const cliff = d > 2.2 && this.bot.entity.onGround && this.cliffAhead()
+      if (cliff && !this.detour) {
+        // Dangerous drop ahead: strafe to find a safe way down/around.
+        this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
+      }
+      this.setControl('forward', d > 2.2 && !cliff)
       // Jump-dash (sprint + jump) is faster: use it when not too close,
       // ease off near the user so we don't overshoot / bump into them.
       const dash = d > 4
@@ -384,6 +430,7 @@ class JavaBot {
 
   stopFollow () {
     this.follow = false
+    this.wantFollow = false
     if (this.followTimer) { clearInterval(this.followTimer); this.followTimer = null }
     this.setControl('forward', false)
     this.setControl('sprint', false)
@@ -712,10 +759,18 @@ class JavaBot {
         await this.smoothLookAt(goal.offset(0, 1.6, 0))
         this.checkStuck(true)
         this.applyDetour()
+        if (this.bot.entity.onGround && this.cliffAhead()) {
+          this.setControl('forward', false)
+          if (!this.detour) this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
+          this.applyDetour()
+          await sleep(300)
+          this.setControl('forward', true)
+          continue
+        }
         this.setControl('sprint', flat > 8)
         const front = this.bot.blockAtCursor(1.2)
         if (front && this.bot.entity.onGround) this.doJump()
-        await sleep(250)
+        await sleep(150)
       }
       return 'goto timed out'
     } finally {
@@ -1155,6 +1210,167 @@ class JavaBot {
     return 'sleeping'
   }
 
+  // Safety loop: never drown (auto float + swim to shore), flee lava,
+  // auto-eat when hungry. Runs while spawned.
+  startSafety () {
+    if (this.safetyTimer) clearInterval(this.safetyTimer)
+    this.safetyTimer = setInterval(() => {
+      if (!this.spawned || !this.bot?.entity) return
+      try {
+        const bot = this.bot
+        const pos = bot.entity.position
+        const feet = bot.blockAt(pos)
+        const head = bot.blockAt(pos.offset(0, 1.4, 0))
+        const inWater = feet?.name === 'water' || head?.name === 'water'
+        const inLava = feet?.name === 'lava' || head?.name === 'lava'
+        this.inWater = Boolean(inWater)
+        if (inLava) {
+          this.setControl('jump', true); this.setControl('forward', true)
+          return
+        }
+        if (inWater) {
+          // Hold jump to stay afloat; swim toward nearest land / user.
+          this.setControl('jump', true)
+          if (!this.windowOpen) {
+            const shore = this.findShore()
+            const user = this.nearestEntity(null, { playersOnly: true })
+            const goal = shore || (user ? user.entity.position : null)
+            if (goal) {
+              this.smoothLookAt({ x: goal.x, y: pos.y + 1.2, z: goal.z }).catch(() => {})
+              this.setControl('forward', true)
+              this.setControl('sprint', false)
+            }
+          }
+          return
+        }
+        if (this.inWater === false && !this.follow && !this.combat) {
+          // Just left water: release swim keys unless something else drives.
+          // (follow/combat set their own controls each tick.)
+        }
+        // Auto-eat when very hungry and we have food.
+        if (!this.eating && bot.food != null && bot.food <= 6 && !this.windowOpen) {
+          const food = bot.inventory.items().find(i => /bread|apple|beef|porkchop|chicken|carrot|potato|melon|berries|stew|cooked|mutton|rabbit|cod|salmon|cookie|pie|kelp/.test(i.name))
+          if (food) {
+            this.eating = true
+            this.doEat().catch(() => {}).finally(() => { this.eating = false })
+          }
+        }
+      } catch {}
+    }, 300)
+  }
+
+  findShore () {
+    // Nearest solid block at/above water level with air above, within 12.
+    const bot = this.bot
+    const me = bot.entity.position
+    let best = null; let bestD = Infinity
+    for (let dx = -12; dx <= 12; dx += 2) {
+      for (let dz = -12; dz <= 12; dz += 2) {
+        for (let dy = -2; dy <= 2; dy++) {
+          const p = me.offset(dx, dy, dz).floored()
+          const b = bot.blockAt(p)
+          const above = bot.blockAt(p.offset(0, 1, 0))
+          if (b && b.boundingBox === 'block' && above && above.name === 'air') {
+            const d = Math.hypot(dx, dz)
+            if (d < bestD) { bestD = d; best = p.offset(0.5, 1, 0.5) }
+          }
+        }
+      }
+    }
+    return best
+  }
+
+  // Cliff check: is there a dangerous drop right in front of us?
+  cliffAhead () {
+    try {
+      const bot = this.bot
+      const yaw = bot.entity.yaw
+      const fx = -Math.sin(yaw); const fz = -Math.cos(yaw)
+      const me = bot.entity.position
+      for (const dist of [1, 1.8]) {
+        const p = me.offset(fx * dist, 0, fz * dist).floored()
+        let drop = 0
+        for (let dy = -1; dy >= -8; dy--) {
+          const b = bot.blockAt(p.offset(0, dy, 0))
+          if (!b) break
+          if (b.name === 'water') { drop = 0; break }
+          if (b.boundingBox === 'block') { drop = -dy - 1; break }
+          drop = -dy
+        }
+        if (drop > 3) return true
+      }
+      return false
+    } catch { return false }
+  }
+
+  // Place a block at exact coordinates (building support).
+  async placeBlockAt (itemName, tx, ty, tz) {
+    const bot = this.bot
+    const Vec3 = require('vec3')
+    const target = new Vec3(Math.floor(tx), Math.floor(ty), Math.floor(tz))
+    const existing = bot.blockAt(target)
+    if (existing && existing.name === itemName) return `already ${itemName} at ${target.x},${target.y},${target.z}`
+    if (existing && existing.name !== 'air' && existing.boundingBox === 'block') {
+      return `blocked by ${existing.name} at ${target.x},${target.y},${target.z}`
+    }
+    const item = bot.inventory.items().find(i => i.name === itemName || i.name.includes(itemName))
+    if (!item) return `no ${itemName} in inventory`
+    if (bot.entity.position.distanceTo(target.offset(0.5, 0.5, 0.5)) > 4) {
+      await this.doGoto(target.x + 0.5, target.y, target.z + 0.5, 2.6)
+    }
+    await bot.equip(item, 'hand')
+    await sleep(150)
+    const faces = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]
+    for (const [dx, dy, dz] of faces) {
+      const ref = bot.blockAt(target.offset(dx, dy, dz))
+      if (!ref || ref.boundingBox !== 'block') continue
+      const faceVec = new Vec3(-dx, -dy, -dz)
+      const aim = ref.position.offset(0.5 - dx * 0.5, 0.5 - dy * 0.5, 0.5 - dz * 0.5)
+      await this.aimAt(aim)
+      try { await bot.placeBlock(ref, faceVec) } catch { continue }
+      await sleep(250)
+      const placed = bot.blockAt(target)
+      if (placed && placed.name === item.name) return `placed ${item.name} at ${target.x},${target.y},${target.z}`
+    }
+    return `could not place ${itemName} at ${target.x},${target.y},${target.z} (no face / refused)`
+  }
+
+  // build wall|floor|pillar <item> <length> [height] -- in front of bot,
+  // extending to the bot's right (wall/floor) or up (pillar).
+  async doBuild (kind, itemName, length = 3, height = 1) {
+    const bot = this.bot
+    const len = Math.max(1, Math.min(16, Math.floor(length) || 3))
+    const h = Math.max(1, Math.min(8, Math.floor(height) || 1))
+    const wasFollowing = this.follow
+    if (wasFollowing) this.stopFollow()
+    let placed = 0; let total = 0
+    try {
+      const yaw = bot.entity.yaw
+      const fx = Math.round(-Math.sin(yaw)); const fz = Math.round(-Math.cos(yaw))
+      const rx = Math.round(Math.cos(yaw)); const rz = Math.round(-Math.sin(yaw))
+      const base = bot.entity.position.floored().offset(fx * 2, 0, fz * 2)
+      const cells = []
+      if (kind === 'pillar') {
+        for (let y = 0; y < len; y++) cells.push(base.offset(0, y, 0))
+      } else if (kind === 'floor') {
+        for (let i = 0; i < len; i++) for (let j = 0; j < h; j++) cells.push(base.offset(rx * i + fx * j, -1, rz * i + fz * j))
+      } else { // wall
+        for (let i = 0; i < len; i++) for (let y = 0; y < h; y++) cells.push(base.offset(rx * i, y, rz * i))
+      }
+      total = cells.length
+      for (const c of cells) {
+        if (!this.spawned) break
+        const r = await this.placeBlockAt(itemName, c.x, c.y, c.z)
+        log('[java] build:', r)
+        if (String(r).startsWith('placed') || String(r).startsWith('already')) placed++
+        else if (String(r).startsWith('no ')) break
+      }
+      return `built ${kind} ${placed}/${total} ${itemName}`
+    } finally {
+      if (wasFollowing && this.spawned) this.startFollow()
+    }
+  }
+
   inventoryList () {
     if (!this.bot || !this.bot.inventory) return []
     return this.bot.inventory.items().map(i => ({ name: i.name, count: i.count, slot: i.slot }))
@@ -1178,6 +1394,18 @@ class JavaBot {
   // Returns a string, or a Promise<string> for async actions. The HTTP
   // layer awaits either.
   handleCommand (raw) {
+    try {
+      const r = this._handleCommand(raw)
+      if (r && typeof r.then === 'function') {
+        return r.then(v => { this.lastAction = String(v).slice(0, 200); return v })
+          .catch(e => `error: ${e.message}`)
+      }
+      this.lastAction = String(r).slice(0, 200)
+      return r
+    } catch (e) { return `error: ${e.message}` }
+  }
+
+  _handleCommand (raw) {
     const line = String(raw || '').trim()
     log('[java-control] command:', line)
     if (!this.spawned && line !== 'status' && line !== 'quit') return 'not spawned yet (java)'
@@ -1252,9 +1480,25 @@ class JavaBot {
     if (line === 'door') return this.doDoor()
     if (line === 'sleep') return this.doSleep()
     if (line === 'wake') { try { this.bot.wake() } catch {}; return 'woke up' }
+    const placeAt = line.match(/^placeat (\S+) (-?[0-9]+) (-?[0-9]+) (-?[0-9]+)$/)
+    if (placeAt) return this.placeBlockAt(placeAt[1], Number(placeAt[2]), Number(placeAt[3]), Number(placeAt[4]))
+    const build = line.match(/^build (wall|floor|pillar) (\S+)(?: ([0-9]+))?(?: ([0-9]+))?$/)
+    if (build) return this.doBuild(build[1], build[2], Number(build[3] || 3), Number(build[4] || 1))
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
     return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
+  }
+
+  summary () {
+    const bot = this.bot
+    if (!this.spawned || !bot?.entity) return `phase=${this.phase}`
+    const user = this.nearestEntity(null, { playersOnly: true })
+    const hostile = this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })
+    const pos = roundPos(bot.entity.position)
+    return `at ${pos.x},${pos.y},${pos.z} hp=${bot.health != null ? Math.round(bot.health * 10) / 10 : '?'} food=${bot.food ?? '?'} ` +
+      `held=${bot.heldItem?.name || 'none'} follow=${this.follow} water=${this.inWater} ` +
+      `user=${user ? user.entity.username + ' ' + round1(user.distance) + 'm' : 'none'} ` +
+      `hostile5m=${hostile ? hostile.entity.name + ' ' + round1(hostile.distance) + 'm' : 'none'}`
   }
 
   status () {
@@ -1281,6 +1525,14 @@ class JavaBot {
       chatHistory: this.chatHistory,
       systemMessages: this.systemMessages,
       lastDeathAt: this.lastDeathAt,
+      inWater: this.inWater,
+      oxygen: bot?.oxygenLevel ?? null,
+      onGround: bot?.entity?.onGround ?? null,
+      velocity: bot?.entity?.velocity ? roundPos(bot.entity.velocity) : null,
+      lastKnockback: this.lastKnockback,
+      reconnects: this.reconnects,
+      lastAction: this.lastAction,
+      summary: this.summary(),
       lastError: this.lastError,
       spawnedAt: this.spawnedAt,
       diag: this.diag

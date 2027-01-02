@@ -753,3 +753,7 @@ server.listen(PORT, '0.0.0.0', async () => {
 
 process.on('SIGTERM', () => { disconnect('SIGTERM'); server.close(); setTimeout(() => process.exit(0), 300) })
 process.on('SIGINT', () => { disconnect('SIGINT'); server.close(); setTimeout(() => process.exit(0), 300) })
+
+// Never die on a stray async error from the bot libraries.
+process.on('uncaughtException', (e) => { try { log('[fatal-guard] uncaughtException', e && e.stack || e) } catch {} })
+process.on('unhandledRejection', (e) => { try { log('[fatal-guard] unhandledRejection', e && e.stack || e) } catch {} })
