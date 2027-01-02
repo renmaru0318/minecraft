@@ -159,6 +159,136 @@ function evaluateVillageEvidence (evidence = {}) {
   }
 }
 
+// --- Local walk pathfinding -------------------------------------------
+// A* over loaded blocks only decides where to point the mouse and which
+// WASD/Space keys to press. It never teleports or edits the world.
+// Drops are capped at 3 blocks (no fall damage), lava/fire/cactus are
+// rejected, leaves are allowed but penalised so the bot prefers ground.
+function findWalkPath (blockAt, start, goal, maxNodes = 7000) {
+  const passableNames = new Set([
+    'air', 'cave_air', 'water', 'grass', 'short_grass', 'tall_grass',
+    'fern', 'large_fern', 'dead_bush', 'snow', 'vine', 'ladder',
+    'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'sugar_cane',
+    'dandelion', 'poppy', 'blue_orchid', 'allium', 'azure_bluet',
+    'red_tulip', 'orange_tulip', 'white_tulip', 'pink_tulip',
+    'oxeye_daisy', 'cornflower', 'lily_of_the_valley', 'wither_rose',
+    'sunflower', 'lilac', 'rose_bush', 'peony', 'torch', 'wall_torch'
+  ])
+  const hazardNames = new Set([
+    'lava', 'fire', 'soul_fire', 'magma_block', 'cactus',
+    'sweet_berry_bush', 'powder_snow', 'campfire', 'soul_campfire'
+  ])
+  const at = (x, y, z) => {
+    try { return blockAt({ x, y, z }) } catch { return null }
+  }
+  const passable = b => Boolean(b && (passableNames.has(b.name) ||
+    b.boundingBox === 'empty') && !hazardNames.has(b.name))
+  const solid = b => Boolean(b && b.boundingBox === 'block' &&
+    !hazardNames.has(b.name))
+  const landing = (x, z, currentY) => {
+    for (let y = currentY + 1; y >= currentY - 3; y--) {
+      const feet = at(x, y, z)
+      const head = at(x, y + 1, z)
+      const below = at(x, y - 1, z)
+      if (!feet || !head || !below) continue
+      if (hazardNames.has(feet.name) || hazardNames.has(head.name) ||
+          hazardNames.has(below.name)) continue
+      if (passable(feet) && passable(head) &&
+          (solid(below) || feet.name === 'water')) {
+        return { x, y, z, support: below.name, water: feet.name === 'water' }
+      }
+    }
+    return null
+  }
+  const startNode = {
+    x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z),
+    support: at(Math.floor(start.x), Math.floor(start.y) - 1, Math.floor(start.z))?.name || null,
+    water: false
+  }
+  let goalX = Math.floor(goal.x); let goalZ = Math.floor(goal.z)
+  const goalY = Math.floor(goal.y)
+  const flatToGoal = Math.hypot(goalX - startNode.x, goalZ - startNode.z)
+  if (flatToGoal > 56) {
+    const scale = 56 / flatToGoal
+    goalX = Math.floor(startNode.x + (goalX - startNode.x) * scale)
+    goalZ = Math.floor(startNode.z + (goalZ - startNode.z) * scale)
+  }
+  const heuristic = n => Math.hypot(goalX - n.x, goalZ - n.z) +
+    Math.abs(goalY - n.y) * 0.45
+  const key = n => `${n.x},${n.y},${n.z}`
+  const open = [{ node: startNode, g: 0, f: heuristic(startNode), parent: null }]
+  const best = new Map([[key(startNode), 0]])
+  let explored = 0
+  while (open.length && explored < maxNodes) {
+    let bestIndex = 0
+    for (let i = 1; i < open.length; i++) if (open[i].f < open[bestIndex].f) bestIndex = i
+    const current = open.splice(bestIndex, 1)[0]
+    explored++
+    const n = current.node
+    if (Math.hypot(goalX - n.x, goalZ - n.z) <= 2 &&
+        Math.abs(goalY - n.y) <= 4) {
+      const path = []
+      for (let cur = current; cur?.parent; cur = cur.parent) path.push(cur.node)
+      path.reverse()
+      // Drop collinear middle nodes so steering looks ahead smoothly.
+      const smooth = []
+      for (const node of path) {
+        smooth.push(node)
+        while (smooth.length >= 3) {
+          const a = smooth[smooth.length - 3]
+          const b = smooth[smooth.length - 2]
+          const c = smooth[smooth.length - 1]
+          const collinear = a.y === b.y && b.y === c.y &&
+            Math.sign(b.x - a.x) === Math.sign(c.x - b.x) &&
+            Math.sign(b.z - a.z) === Math.sign(c.z - b.z)
+          if (!collinear) break
+          smooth.splice(smooth.length - 2, 1)
+        }
+      }
+      return smooth
+    }
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      if (!dx && !dz) continue
+      const next = landing(n.x + dx, n.z + dz, n.y)
+      if (!next) continue
+      if (dx && dz) {
+        // No cutting corners through a wall/tree trunk.
+        if (!landing(n.x + dx, n.z, n.y) || !landing(n.x, n.z + dz, n.y)) continue
+      }
+      let cost = Math.hypot(dx, dz)
+      if (next.y > n.y) cost += 1.1
+      if (next.y < n.y) cost += (n.y - next.y) * 0.45
+      if (/_leaves$/.test(next.support || '')) cost += 2.4
+      if (next.water) cost += 3
+      const g = current.g + cost
+      const k = key(next)
+      if (best.has(k) && best.get(k) <= g) continue
+      best.set(k, g)
+      open.push({ node: next, g, f: g + heuristic(next), parent: current })
+    }
+  }
+  return null
+}
+
+// Fast, smooth mouse flick: update every 25ms with ease-out cubic
+// (quick at first, gently settling at the end). A half-turn takes
+// about 280ms; ordinary turns are roughly 150-220ms, and tiny
+// corrections finish almost immediately instead of lingering.
+function lookTurnPlan (angle, speedHint = 0.14) {
+  const a = Math.max(0, Number(angle) || 0)
+  if (a < 0.02) return { durationMs: 0, frameMs: 25, steps: 0 }
+  let durationMs = a < 0.15 ? 50 : 120 + a * 51
+  if (speedHint >= 0.5) durationMs *= 0.85
+  durationMs = Math.round(Math.max(50, Math.min(280, durationMs)))
+  const frameMs = 25
+  return { durationMs, frameMs, steps: Math.max(1, Math.ceil(durationMs / frameMs)) }
+}
+
+function easeOutCubic (t) {
+  const x = Math.max(0, Math.min(1, t))
+  return 1 - Math.pow(1 - x, 3)
+}
+
 class JavaBot {
   constructor (username = 'Muse') {
     this.username = username
@@ -201,6 +331,10 @@ class JavaBot {
     this.focusDepth = 0 // >0 while aiming/acting: follow must not look at user
     this.combatBusy = false
     this.scout = null // live village/lava-lake exploration state for /status
+    this.followGen = 0
+    this.followLoopRunning = false
+    this.lastJumpAt = 0
+    this.lookGen = 0 // newest look animation wins; older ones stop
   }
 
   note (msg) {
@@ -533,49 +667,53 @@ class JavaBot {
     return best ? { entity: best, distance: bestDist } : null
   }
 
-  // Smooth look: turn toward the point in small steps (mineflayer's
-  // lookAt snaps instantly, which looked jittery when called every
-  // 200ms from follow/combat). force=true only when an action needs
-  // exact aim right now.
-  async smoothLookAt (point, force = false, maxStep = 0.22) {
-    if (!this.bot || !this.bot.entity) return
+  // Fast smooth look ("gyuiin"): complete the whole turn in one
+  // short eased animation instead of advancing a little on each
+  // caller tick. Updates are sent every 25ms; ease-out cubic makes
+  // the flick start quickly and settle gently. force=true uses the
+  // same motion and guarantees the exact final angle for an action.
+  // The legacy maxStep argument is now only a speed hint for urgent
+  // combat/flee turns.
+  async smoothLookAt (point, force = false, maxStep = 0.14) {
+    if (!this.bot || !this.bot.entity) return false
     const eye = this.bot.entity.position.offset(0, this.bot.entity.eyeHeight || 1.62, 0)
     const dx = point.x - eye.x
     const dy = point.y - eye.y
     const dz = point.z - eye.z
     const yaw = Math.atan2(-dx, -dz)
     const pitch = Math.atan2(dy, Math.hypot(dx, dz))
-    if (force) { await this.bot.look(yaw, pitch, true); return }
-    // One gentle step per call; callers run on a timer so the head
-    // glides instead of snapping. Skip tiny corrections.
-    let dyaw = yaw - this.bot.entity.yaw
+    const startYaw = this.bot.entity.yaw
+    const startPitch = this.bot.entity.pitch
+    let dyaw = yaw - startYaw
     while (dyaw > Math.PI) dyaw -= Math.PI * 2
     while (dyaw < -Math.PI) dyaw += Math.PI * 2
-    const dpitch = pitch - this.bot.entity.pitch
-    if (Math.abs(dyaw) < 0.02 && Math.abs(dpitch) < 0.02) return
-    const step = maxStep // max radians per call
-    const nyaw = this.bot.entity.yaw + Math.max(-step, Math.min(step, dyaw * (step > 0.3 ? 0.9 : 0.45)))
-    const npitch = this.bot.entity.pitch + Math.max(-step, Math.min(step, dpitch * (step > 0.3 ? 0.9 : 0.45)))
-    await this.bot.look(nyaw, npitch, true)
+    const dpitch = pitch - startPitch
+    const angle = Math.hypot(dyaw, dpitch)
+    if (angle < 0.02) {
+      if (force) await this.bot.look(yaw, pitch, true)
+      return true
+    }
+
+    const gen = ++this.lookGen
+    const plan = lookTurnPlan(angle, maxStep)
+    for (let i = 1; i <= plan.steps; i++) {
+      if (gen !== this.lookGen || !this.bot?.entity) return false
+      const progress = easeOutCubic(i / plan.steps)
+      const nyaw = i === plan.steps ? yaw : startYaw + dyaw * progress
+      const npitch = i === plan.steps ? pitch : startPitch + dpitch * progress
+      await this.bot.look(nyaw, npitch, true)
+      if (i < plan.steps) await sleep(plan.frameMs)
+    }
+    return gen === this.lookGen
   }
 
   async aimAt (point) {
-    // Turn the head visibly toward the target (cursor on it), pause a
-    // beat, only then act -- not coordinate-only breaking.
-    for (let i = 0; i < 6; i++) {
-      const eye = this.bot.entity.position.offset(0, this.bot.entity.eyeHeight || 1.62, 0)
-      const dx = point.x - eye.x; const dy = point.y - eye.y; const dz = point.z - eye.z
-      const yaw = Math.atan2(-dx, -dz)
-      let dyaw = yaw - this.bot.entity.yaw
-      while (dyaw > Math.PI) dyaw -= Math.PI * 2
-      while (dyaw < -Math.PI) dyaw += Math.PI * 2
-      const pitch = Math.atan2(dy, Math.hypot(dx, dz))
-      if (Math.abs(dyaw) < 0.03 && Math.abs(pitch - this.bot.entity.pitch) < 0.03) break
-      await this.smoothLookAt(point)
-      await sleep(60)
-    }
+    // One complete eased flick puts the cursor on the target. Do not
+    // repeat smoothLookAt in a loop (that would make aiming drag);
+    // downstream cursor/occlusion checks still decide whether the
+    // following dig/attack/use click is allowed.
     await this.smoothLookAt(point, true)
-    await sleep(120)
+    await sleep(40)
   }
 
   async lookAtEntity (e, force = false) {
@@ -728,9 +866,12 @@ class JavaBot {
     return d
   }
 
-  doJump () {
+  doJump (force = false) {
+    const now = Date.now()
+    if (!force && now - this.lastJumpAt < 450) return 'jump cooling down'
+    this.lastJumpAt = now
     this.holdKey('space', true)
-    setTimeout(() => this.holdKey('space', false), 350)
+    setTimeout(() => this.holdKey('space', false), 280)
     return 'jumped'
   }
 
@@ -1782,7 +1923,7 @@ class JavaBot {
       bells: [], workstations: [], beds: [], farms: [], hay: [], houses: []
     }
     const foundBlocks = ids.length
-      ? (bot.findBlocks({ matching: [...new Set(ids)], maxDistance: 64, count: 1000 }) || [])
+      ? (bot.findBlocks({ matching: [...new Set(ids)], maxDistance: 64, count: 320 }) || [])
       : []
     for (const p of foundBlocks) {
       const block = bot.blockAt(p)
@@ -1800,7 +1941,7 @@ class JavaBot {
 
     const lavaId = bot.registry?.blocksByName?.lava?.id
     const lavaPositions = lavaId == null ? []
-      : (bot.findBlocks({ matching: lavaId, maxDistance: 80, count: 1000 }) || [])
+      : (bot.findBlocks({ matching: lavaId, maxDistance: 80, count: 512 }) || [])
     const surfaceLava = []
     for (const p of lavaPositions) {
       const block = bot.blockAt(p)
@@ -1902,12 +2043,12 @@ class JavaBot {
         if (Math.hypot(me.x - ctx.anchor.x, me.z - ctx.anchor.z) > ctx.maxRadius + 20) {
           return { status: 'radius' }
         }
-        if (ctx.scan && Date.now() - lastScanAt >= 3000) {
+        if (ctx.scan && Date.now() - lastScanAt >= 5000) {
           lastScanAt = Date.now()
           const hit = ctx.scan()
           if (hit?.found) return { status: 'found', hit }
         }
-        if (!ctx.retreat && bot.health != null && bot.health <= 8) {
+        if (!ctx.retreat && bot.health != null && bot.health <= 12) {
           return { status: 'low-health' }
         }
         const hostile = this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })
@@ -1915,7 +2056,7 @@ class JavaBot {
           this.clearControls()
           await this.defendSelf(ctx.gen, 12000)
           if (ctx.gen !== this.actionGen) return { status: 'interrupted' }
-          if (!ctx.retreat && bot.health != null && bot.health <= 8) {
+          if (!ctx.retreat && bot.health != null && bot.health <= 12) {
             return { status: 'low-health' }
           }
           lastProgressAt = Date.now()
@@ -3261,5 +3402,6 @@ function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 
 module.exports = {
   JavaBot, probeJava, parseChatInstruction, ORES,
-  scoutDirection, clusterSurfaceLava, evaluateVillageEvidence
+  scoutDirection, clusterSurfaceLava, evaluateVillageEvidence, findWalkPath,
+  lookTurnPlan, easeOutCubic
 }
