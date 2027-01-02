@@ -11,7 +11,8 @@
 //   follow start/stop | look player | look <yaw> <pitch> |
 //   sneak on/off | sprint on/off | swing | attack [filter] |
 //   entities [filter] | combat start [filter] [lowHealth] | combat stop |
-//   flee [sec] | dragon | dig | place | chop [n]/tree [n] | status | quit
+//   flee [sec] | dragon | dig | place | chop [n]/tree [n] |
+//   mine [stone] [n] | status | quit
 // Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
 // Combat/attack only target hostile mobs (never players, unless attack
 // is explicitly given "player" or a username).
@@ -580,6 +581,112 @@ class JavaBot {
     }
   }
 
+  // "Mine N stone": dig stone/cobblestone near the bot's feet (足元),
+  // pick up the cobblestone, then come back near the user and follow.
+  // Safety: never dig straight down under ourselves into a fall (step
+  // aside first if the stone is the block we stand on, and skip stone
+  // with air/lava/water underneath), and never dig under the user.
+  async doMine (count = 3) {
+    const bot = this.bot
+    const want = Math.max(1, Math.min(64, Math.floor(count) || 3))
+    const wasFollowing = this.follow
+    if (wasFollowing) this.stopFollow()
+    const cobbleCount = () => bot.inventory.items()
+      .filter(i => i.name === 'cobblestone' || i.name === 'cobbled_deepslate')
+      .reduce((a, i) => a + i.count, 0)
+    const before = cobbleCount()
+    let dug = 0
+    const tried = new Set()
+    try {
+      // Hold a pickaxe if we have one (wooden pickaxe is enough for stone).
+      const pick = bot.inventory.items().find(i => /pickaxe$/.test(i.name))
+      if (pick && bot.heldItem?.name !== pick.name) {
+        try { await bot.equip(pick, 'hand') } catch {}
+      }
+      const ids = []
+      for (const name of ['stone', 'cobblestone', 'deepslate']) {
+        const b = bot.registry?.blocksByName?.[name]
+        if (b) ids.push(b.id)
+      }
+      if (!ids.length) return 'stone block types unknown'
+      const badBelow = new Set(['air', 'cave_air', 'void_air', 'lava', 'water'])
+      while (cobbleCount() - before < want && dug < want * 4 && this.spawned) {
+        const me = bot.entity.position
+        const user = this.nearestEntity(null, { playersOnly: true })
+        const positions = bot.findBlocks({ matching: ids, maxDistance: 24, count: 40 }) || []
+        const candidates = positions
+          .map(p => ({ p, block: bot.blockAt(p) }))
+          .filter(({ p, block }) => {
+            if (!block || !/^(stone|cobblestone|deepslate)$/.test(block.name)) return false
+            if (tried.has(`${p.x},${p.y},${p.z}`)) return false
+            // Prefer foot level: not far above/below our feet.
+            if (p.y > me.y + 1 || p.y < me.y - 4) return false
+            // Never dig the block the user is standing on.
+            if (user) {
+              const up = user.entity.position
+              if (Math.floor(up.x) === p.x && Math.floor(up.z) === p.z &&
+                  p.y >= Math.floor(up.y) - 1 && p.y <= Math.floor(up.y)) return false
+            }
+            // Skip stone with nothing solid underneath (fall / lost drop).
+            const below = bot.blockAt(p.offset(0, -1, 0))
+            if (!below || badBelow.has(below.name)) return false
+            // Skip stone next to lava.
+            for (const d of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+              const n = bot.blockAt(p.offset(d[0], d[1], d[2]))
+              if (n && n.name === 'lava') return false
+            }
+            return true
+          })
+          .sort((a, b) => {
+            // Closest to our feet first; stone at/below foot level preferred.
+            const score = ({ p }) => {
+              const horiz = Math.hypot(p.x + 0.5 - me.x, p.z + 0.5 - me.z)
+              const vert = Math.abs(p.y - (me.y - 1))
+              return horiz + vert * 1.5
+            }
+            return score(a) - score(b)
+          })
+        if (!candidates.length) break
+        const { p } = candidates[0]
+        tried.add(`${p.x},${p.y},${p.z}`)
+        // If it is the block under our own feet, step aside first so we
+        // do not dig straight down and fall in.
+        const standingOnIt = Math.floor(me.x) === p.x && Math.floor(me.z) === p.z &&
+          p.y === Math.floor(me.y) - 1
+        if (standingOnIt) {
+          await this.doGoto(p.x + 2.5, me.y, p.z + 0.5, 0.8)
+        } else if (me.distanceTo(p.offset(0.5, 0.5, 0.5)) > 3.5) {
+          await this.doGoto(p.x + 0.5, p.y, p.z + 0.5, 2.2)
+        }
+        const block = bot.blockAt(p)
+        if (!block || !/^(stone|cobblestone|deepslate)$/.test(block.name)) continue
+        if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > 4.5) continue
+        // Still standing on it after moving? Do not dig straight down.
+        const now = bot.entity.position
+        if (Math.floor(now.x) === p.x && Math.floor(now.z) === p.z &&
+            p.y === Math.floor(now.y) - 1) continue
+        await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
+        await bot.dig(block)
+        dug++
+        await sleep(400)
+        await this.pickupNearby(8) // collect the dropped cobblestone
+      }
+      const gained = cobbleCount() - before
+      const t = this.nearestEntity(null, { playersOnly: true })
+      let back = false
+      if (t) {
+        const r = await this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z, 2.2)
+        back = String(r).startsWith('arrived')
+      }
+      if (!dug) return 'no stone found near my feet or could not reach it safely'
+      return `mined ${dug} stone block(s), got ${gained}/${want} cobblestone${back ? ' and came back' : ' (could not fully return)'}`
+    } catch (e) {
+      return `mine failed after ${dug} stone block(s), got ${cobbleCount() - before} cobblestone: ${e.message}`
+    } finally {
+      if (this.spawned) this.startFollow()
+    }
+  }
+
   async doGoto (x, y, z, tolerance = 1.2) {
     // Simple straight-line walk (no pathfinding yet): face the point and
     // walk until close or timeout. Terrain-aware pathing is a later step.
@@ -1106,6 +1213,8 @@ class JavaBot {
     if (line === 'dig') return this.doDig()
     const chop = line.match(/^(?:chop|tree)(?: tree)?(?: ([0-9]+))?$/)
     if (chop) return this.doChop(chop[1] ? Number(chop[1]) : 3)
+    const mine = line.match(/^(?:mine|digstone)(?: stone)?(?: ([0-9]+))?$/)
+    if (mine) return this.doMine(mine[1] ? Number(mine[1]) : 3)
     if (line === 'place') return this.doPlace()
     const goto = line.match(/^goto (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)$/)
     if (goto) return this.doGoto(Number(goto[1]), Number(goto[2]), Number(goto[3]))
@@ -1135,7 +1244,7 @@ class JavaBot {
     if (line === 'wake') { try { this.bot.wake() } catch {}; return 'woke up' }
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
-    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
+    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
   }
 
   status () {
