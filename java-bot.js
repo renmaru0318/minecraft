@@ -156,7 +156,7 @@ class JavaBot {
       this.openWindow = window
       this.windowOpen = true
       // Opening a table/chest: stay put, do not walk toward the user.
-      this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
+      this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
     })
     bot.on('windowClose', () => { this.openWindow = null; this.windowOpen = false })
 
@@ -256,7 +256,8 @@ class JavaBot {
   }
 
   clearControls () {
-    for (const c of CONTROLS) this.setControl(c, false)
+    // Release every virtual key.
+    for (const k of ['w', 'a', 's', 'd', 'space', 'shift', 'ctrl']) this.keyUp(k)
   }
 
   // --- Human keyboard / mouse input layer ------------------------------
@@ -276,6 +277,37 @@ class JavaBot {
     if (c) this.setControl(c, false)
     return Boolean(c)
   }
+
+  // Hold/release a virtual key. ALL movement/sneak/sprint in this bot
+  // goes through here: data decides, then the virtual key is pressed --
+  // never a direct "execute sneak/move" call.
+  holdKey (key, on) { return on ? this.keyDown(key) : this.keyUp(key) }
+
+  releaseAllKeys () { for (const k of ['w', 'a', 's', 'd', 'space', 'shift', 'ctrl']) this.keyUp(k) }
+
+  // Mouse click inside an open window (inventory / crafting table):
+  // button 0 = left, 1 = right, mode 1 = shift-click. Crafting is
+  // done exactly like a player: right-click table to open, then move
+  // the mouse and click slots.
+  async mouseClickSlot (slot, button = 0, mode = 0) {
+    await this.bot.clickWindow(slot, button, mode)
+  }
+
+  // Select an item into the hand: hotbar number key / inventory mouse,
+  // as a player would. (mineflayer equip = that input, no teleporting
+  // items into the hand from elsewhere.)
+  async selectItem (item, dest = 'hand') { await this.bot.equip(item, dest) }
+
+  // Hold right click (eat / draw bow / shield).
+  async holdRightClick (ms) {
+    this.bot.activateItem()
+    if (ms) { await sleep(ms); try { this.bot.deactivateItem() } catch {} }
+  }
+
+  releaseRightClick () { try { this.bot.deactivateItem() } catch {} }
+
+  // Esc: close the open window.
+  pressEsc () { try { this.openWindow && this.bot.closeWindow(this.openWindow) } catch {} }
 
   async tapKey (key, ms = 250) {
     const k = String(key).toLowerCase()
@@ -330,7 +362,7 @@ class JavaBot {
       if (face && await this.placeVisible(block, face)) return `right click: placed ${this.bot.heldItem.name}`
       return 'right click: could not place on cursor face'
     }
-    try { this.bot.activateItem(); setTimeout(() => { try { this.bot.deactivateItem() } catch {} }, 400) } catch {}
+    this.holdRightClick(400).catch(() => {})
     return 'right click: used held item'
   }
 
@@ -341,7 +373,7 @@ class JavaBot {
     if (!block) return 'middle click: nothing under cursor'
     const item = this.bot.inventory.items().find(i => i.name === block.name)
     if (!item) return `middle click: ${block.name} not in inventory`
-    await this.bot.equip(item, 'hand')
+    await this.selectItem(item, 'hand')
     return `middle click: picked ${block.name}`
   }
 
@@ -502,7 +534,7 @@ class JavaBot {
       if (!now || now.name !== block.name) return false
       const cursor = this.cursorBlock(6)
       if (!cursor || !cursor.position.equals(block.position)) return false
-      await this.bot.dig(now)
+      await this.bot.dig(now) // left-click hold on the cursor block
       return true
     } finally { this.focusDepth-- }
   }
@@ -532,7 +564,7 @@ class JavaBot {
         await this.aimAt(pt)
         const cursor = this.cursorBlock(6)
         if (!cursor || !cursor.position.equals(ref.position)) continue
-        await this.bot.placeBlock(ref, faceVec)
+        await this.bot.placeBlock(ref, faceVec) // right click on the cursor face
         return true
       }
       return false
@@ -563,7 +595,7 @@ class JavaBot {
         await this.aimAt(e.position.offset(0, (e.height || 1.8) * f, 0))
         let at = null
         try { at = this.bot.entityAtCursor(4) } catch {}
-        if (at && at.id === e.id) { this.bot.attack(e); return true }
+        if (at && at.id === e.id) { this.bot.attack(e); return true } // left click on cursor entity
       }
       return false
     } finally { this.focusDepth-- }
@@ -579,16 +611,16 @@ class JavaBot {
   }
 
   doJump () {
-    this.setControl('jump', true)
-    setTimeout(() => this.setControl('jump', false), 350)
+    this.holdKey('space', true)
+    setTimeout(() => this.holdKey('space', false), 350)
     return 'jumped'
   }
 
   doMove (dir, seconds) {
     this.clearControls()
-    this.setControl(dir, true)
+    this.holdKey({ forward: 'w', back: 's', left: 'a', right: 'd' }[dir] || 'w', true)
     if (this.moveTimer) clearTimeout(this.moveTimer)
-    this.moveTimer = setTimeout(() => this.setControl(dir, false), seconds * 1000)
+    this.moveTimer = setTimeout(() => this.holdKey({ forward: 'w', back: 's', left: 'a', right: 'd' }[dir] || 'w', false), seconds * 1000)
     return `moving ${dir} for ${seconds}s`
   }
 
@@ -620,16 +652,16 @@ class JavaBot {
 
   applyDetour () {
     // Returns true while a detour strafe is active.
-    if (!this.detour) { this.setControl('left', false); this.setControl('right', false); return false }
+    if (!this.detour) { this.holdKey('a', false); this.holdKey('d', false); return false }
     if (Date.now() > this.detour.until) {
-      this.setControl('left', false); this.setControl('right', false)
+      this.holdKey('a', false); this.holdKey('d', false)
       this.detour = { ...this.detour, until: 0 }
       this.detour = null
       this.lastMovePos = null // re-measure from here
       return false
     }
-    this.setControl('left', this.detour.side === 'left')
-    this.setControl('right', this.detour.side === 'right')
+    this.holdKey('a', this.detour.side === 'left')
+    this.holdKey('d', this.detour.side === 'right')
     if (this.bot.entity.onGround) this.doJump()
     return true
   }
@@ -646,13 +678,13 @@ class JavaBot {
       if (this.combat || this.focusDepth > 0) return
       if (this.windowOpen) {
         // A window (crafting table etc.) is open: do not come closer.
-        this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
+        this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
         return
       }
       tick++
       const t = this.nearestEntity(null, { playersOnly: true })
       if (!t) {
-        this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
+        this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
         return
       }
       // Look smoothly, and only every other tick, to avoid jitter.
@@ -665,11 +697,11 @@ class JavaBot {
         // Dangerous drop ahead: strafe to find a safe way down/around.
         this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
       }
-      this.setControl('forward', d > 2.2 && !cliff)
+      this.holdKey('w', d > 2.2 && !cliff)
       // Jump-dash (sprint + jump) is faster: use it when not too close,
       // ease off near the user so we don't overshoot / bump into them.
       const dash = d > 4
-      this.setControl('sprint', dash)
+      this.holdKey('ctrl', dash)
       if (d > 2.2 && this.bot.entity.onGround) {
         // Hop while moving (also clears 1-block steps); near the user
         // only hop for an actual block in front.
@@ -684,9 +716,9 @@ class JavaBot {
     this.follow = false
     this.wantFollow = false
     if (this.followTimer) { clearInterval(this.followTimer); this.followTimer = null }
-    this.setControl('forward', false)
-    this.setControl('sprint', false)
-    this.setControl('jump', false)
+    this.holdKey('w', false)
+    this.holdKey('ctrl', false)
+    this.holdKey('space', false)
     return 'follow stopped'
   }
 
@@ -756,10 +788,10 @@ class JavaBot {
       try { await this.smoothLookAt(aimPoint, false, yawDiff > 0.8 ? 0.65 : 0.3) } catch {}
       const facing = Math.abs(this.yawDiffTo(aimPoint)) < 0.55
       this.checkStuck(distance > 3 && facing)
-      if (facing) this.applyDetour(); else { this.setControl('left', false); this.setControl('right', false) }
-      this.setControl('forward', distance > 3 && facing)
-      this.setControl('back', distance < 1.6 && facing)
-      this.setControl('sprint', false)
+      if (facing) this.applyDetour(); else { this.holdKey('a', false); this.holdKey('d', false) }
+      this.holdKey('w', distance > 3 && facing)
+      this.holdKey('s', distance < 1.6 && facing)
+      this.holdKey('ctrl', false)
       if (distance > 3 && facing && this.bot.entity.onGround && this.cursorBlock(1.2)) this.doJump()
       if (distance <= 3.4 && facing && Date.now() - lastAttack >= 600) {
         lastAttack = Date.now()
@@ -788,9 +820,9 @@ class JavaBot {
       const away = me.offset(me.x - t.entity.position.x, 0, me.z - t.entity.position.z)
       this.smoothLookAt(away.offset(0, 1.6, 0), true).catch(() => {})
     }
-    this.setControl('sprint', true)
-    this.setControl('forward', true)
-    setTimeout(() => { this.setControl('forward', false); this.setControl('sprint', false) }, seconds * 1000)
+    this.holdKey('ctrl', true)
+    this.holdKey('w', true)
+    setTimeout(() => { this.holdKey('w', false); this.holdKey('ctrl', false) }, seconds * 1000)
     return `fleeing for ${seconds}s`
   }
 
@@ -806,7 +838,7 @@ class JavaBot {
     if (!tools.length) return
     const rank = n => n.startsWith('netherite') ? 5 : n.startsWith('diamond') ? 4 : n.startsWith('iron') ? 3 : n.startsWith('stone') ? 2 : 1
     tools.sort((a, b) => rank(b.name) - rank(a.name))
-    if (this.bot.heldItem?.name !== tools[0].name) { try { await this.bot.equip(tools[0], 'hand') } catch {} }
+    if (this.bot.heldItem?.name !== tools[0].name) { try { await this.selectItem(tools[0], 'hand') } catch {} }
   }
 
   async doDig () {
@@ -937,7 +969,7 @@ class JavaBot {
       // Hold a pickaxe if we have one (wooden pickaxe is enough for stone).
       const pick = bot.inventory.items().find(i => /pickaxe$/.test(i.name))
       if (pick && bot.heldItem?.name !== pick.name) {
-        try { await bot.equip(pick, 'hand') } catch {}
+        try { await this.selectItem(pick, 'hand') } catch {}
       }
       const ids = []
       for (const name of ['stone', 'cobblestone', 'deepslate']) {
@@ -1045,7 +1077,7 @@ class JavaBot {
     const goal = new Vec3(x, y, z)
     const gen = this.actionGen
     const deadline = Date.now() + 60000
-    this.setControl('forward', true)
+    this.holdKey('w', true)
     try {
       while (Date.now() < deadline && this.spawned && gen === this.actionGen) {
         const me = this.bot.entity.position
@@ -1055,24 +1087,24 @@ class JavaBot {
         this.checkStuck(true)
         this.applyDetour()
         if (this.bot.entity.onGround && this.cliffAhead()) {
-          this.setControl('forward', false)
+          this.holdKey('w', false)
           if (!this.detour) this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
           this.applyDetour()
           await sleep(300)
-          this.setControl('forward', true)
+          this.holdKey('w', true)
           continue
         }
-        this.setControl('sprint', flat > 8)
+        this.holdKey('ctrl', flat > 8)
         const front = this.bot.blockAtCursor(1.2)
         if (front && this.bot.entity.onGround) this.doJump()
         await sleep(150)
       }
       return 'goto timed out'
     } finally {
-      this.setControl('forward', false)
-      this.setControl('sprint', false)
-      this.setControl('left', false)
-      this.setControl('right', false)
+      this.holdKey('w', false)
+      this.holdKey('ctrl', false)
+      this.holdKey('a', false)
+      this.holdKey('d', false)
       this.detour = null
     }
   }
@@ -1088,33 +1120,33 @@ class JavaBot {
     const bot = this.bot
     // Return anything left in the crafting grid first.
     for (const slot of [1, 2, 3, 4]) {
-      if (bot.inventory.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+      if (bot.inventory.slots[slot]) { await this.mouseClickSlot(slot, 0, 1); await sleep(200) }
     }
     if (bot.inventory.selectedItem) {
       const empty = bot.inventory.firstEmptySlotRange(9, 45)
-      if (empty !== null) await bot.clickWindow(empty, 0, 0)
+      if (empty !== null) await this.mouseClickSlot(empty, 0, 0)
       await sleep(200)
     }
     const ing = bot.inventory.items().find(i => ingredientRe.test(i.name))
     if (!ing) return null
-    await bot.clickWindow(ing.slot, 0, 0) // pick up stack
+    await this.mouseClickSlot(ing.slot, 0, 0) // pick up stack
     await sleep(250)
     for (const slot of gridSlots) {
-      await bot.clickWindow(slot, 1, 0) // right-click: place 1
+      await this.mouseClickSlot(slot, 1, 0) // right-click: place 1
       await sleep(250)
     }
     // Put the rest of the stack back.
-    if (bot.inventory.selectedItem) { await bot.clickWindow(ing.slot, 0, 0); await sleep(250) }
+    if (bot.inventory.selectedItem) { await this.mouseClickSlot(ing.slot, 0, 0); await sleep(250) }
     const result = bot.inventory.slots[0]
     if (!result) {
       // Take ingredients back out.
       for (const slot of gridSlots) {
-        if (bot.inventory.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+        if (bot.inventory.slots[slot]) { await this.mouseClickSlot(slot, 0, 1); await sleep(200) }
       }
       return null
     }
     const resultName = result.name
-    await bot.clickWindow(0, 0, 1) // shift-click result into inventory
+    await this.mouseClickSlot(0, 0, 1) // shift-click result into inventory
     await sleep(400)
     return resultName
   }
@@ -1202,11 +1234,11 @@ class JavaBot {
     for (let i = 1; i <= width * width; i++) gridSlots.push(i)
     try {
       for (const slot of gridSlots) {
-        if (window.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+        if (window.slots[slot]) { await this.mouseClickSlot(slot, 0, 1); await sleep(200) }
       }
       if (window.selectedItem) {
         const empty = window.firstEmptySlotRange(window.inventoryStart, window.inventoryEnd)
-        if (empty !== null) await bot.clickWindow(empty, 0, 0)
+        if (empty !== null) await this.mouseClickSlot(empty, 0, 0)
         await sleep(200)
       }
       const placements = []
@@ -1229,15 +1261,15 @@ class JavaBot {
         const source = window.findInventoryItem(id, null)
         if (!source) throw new Error(`missing ingredient ${this.itemNameById(id)}`)
         const sourceSlot = source.slot
-        await bot.clickWindow(sourceSlot, 0, 0)
+        await this.mouseClickSlot(sourceSlot, 0, 0)
         await sleep(250)
         for (const pl of pls) {
           for (let k = 0; k < pl.count; k++) {
-            await bot.clickWindow(pl.slot, 1, 0) // right-click: place 1
+            await this.mouseClickSlot(pl.slot, 1, 0) // right-click: place 1
             await sleep(250)
           }
         }
-        if (window.selectedItem) { await bot.clickWindow(sourceSlot, 0, 0); await sleep(250) }
+        if (window.selectedItem) { await this.mouseClickSlot(sourceSlot, 0, 0); await sleep(250) }
       }
       let result = null
       for (let i = 0; i < 10; i++) {
@@ -1247,18 +1279,18 @@ class JavaBot {
       }
       if (!result) {
         for (const slot of gridSlots) {
-          if (window.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+          if (window.slots[slot]) { await this.mouseClickSlot(slot, 0, 1); await sleep(200) }
         }
         return null
       }
       const resultName = result.name
       const resultCount = result.count
-      await bot.clickWindow(0, 0, 1) // shift-click result into inventory
+      await this.mouseClickSlot(0, 0, 1) // shift-click result into inventory
       await sleep(500)
       return { name: resultName, count: resultCount }
     } finally {
       if (useTable && window !== bot.inventory) {
-        try { await bot.closeWindow(window) } catch {}
+        try { await bot.closeWindow(window) } catch {} // Esc
         this.openWindow = null
         this.windowOpen = false
       }
@@ -1339,7 +1371,7 @@ class JavaBot {
     if (wasFollowing) this.stopFollow()
     this.clearControls()
     try {
-      await this.bot.equip(item, 'hand')
+      await this.selectItem(item, 'hand')
       await sleep(300)
       const Vec3 = require('vec3')
       const me = this.bot.entity.position.floored()
@@ -1390,7 +1422,7 @@ class JavaBot {
     if (!name || name === 'held') {
       const held = this.bot.heldItem
       if (!held) return 'nothing in hand'
-      await this.bot.tossStack(held)
+      await this.bot.tossStack(held) // Ctrl+Q: drop stack
       return `dropped ${held.name} x${held.count}`
     }
     if (name === 'all') {
@@ -1406,8 +1438,8 @@ class JavaBot {
   async doSwapHands () {
     const held = this.bot.heldItem
     const off = this.bot.inventory.slots[45]
-    if (held) { await this.bot.equip(held, 'off-hand'); return `moved ${held.name} to off-hand` }
-    if (off) { await this.bot.equip(off, 'hand'); return `moved ${off.name} to main hand` }
+    if (held) { await this.selectItem(held, 'off-hand'); return `moved ${held.name} to off-hand` }
+    if (off) { await this.selectItem(off, 'hand'); return `moved ${off.name} to main hand` }
     return 'both hands empty'
   }
 
@@ -1437,7 +1469,7 @@ class JavaBot {
   }
 
   doCloseWindow () {
-    try { this.openWindow && this.bot.closeWindow(this.openWindow) } catch {}
+    this.pressEsc()
     this.openWindow = null
     this.windowOpen = false
     return 'closed window'
@@ -1447,33 +1479,31 @@ class JavaBot {
     const bow = this.bot.inventory.items().find(i => i.name === 'bow' || i.name === 'crossbow')
     if (!bow) return 'no bow in inventory'
     const t = this.nearestEntity(filter, { hostileOnly: true })
-    await this.bot.equip(bow, 'hand')
+    await this.selectItem(bow, 'hand')
     if (t) {
       if (!this.entityVisiblePoint(t.entity)) return `${t.entity.name} is occluded by a block, not shooting through it`
       this.focusDepth++
       try { await this.aimAt(t.entity.position.offset(0, (t.entity.height || 1.8) * 0.7, 0)) } finally { this.focusDepth-- }
       if (!this.entityVisiblePoint(t.entity)) return `${t.entity.name} moved behind a block, not shooting`
     }
-    this.bot.activateItem()
-    await sleep(1200)
-    this.bot.deactivateItem()
+    await this.holdRightClick(1200) // hold right click to draw & loose
     return t ? `shot at ${t.entity.name}` : 'shot (no target)'
   }
 
   async doGuard (on) {
-    if (!on) { try { this.bot.deactivateItem() } catch {}; return 'guard off' }
+    if (!on) { this.releaseRightClick(); return 'guard off' }
     const shield = this.bot.inventory.items().find(i => i.name === 'shield')
     if (!shield) return 'no shield in inventory'
-    await this.bot.equip(shield, 'off-hand')
-    this.bot.activateItem(true)
+    await this.selectItem(shield, 'off-hand')
+    this.bot.activateItem(true) // hold right click (shield)
     return 'guarding with shield'
   }
 
   doSwim (seconds) {
     // Hold jump to float/swim up for a while.
-    this.setControl('jump', true)
-    this.setControl('forward', true)
-    setTimeout(() => { this.setControl('jump', false); this.setControl('forward', false) }, seconds * 1000)
+    this.holdKey('space', true)
+    this.holdKey('w', true)
+    setTimeout(() => { this.holdKey('space', false); this.holdKey('w', false) }, seconds * 1000)
     return `swimming up for ${seconds}s`
   }
 
@@ -1524,20 +1554,20 @@ class JavaBot {
         const inLava = feet?.name === 'lava' || head?.name === 'lava'
         this.inWater = Boolean(inWater)
         if (inLava) {
-          this.setControl('jump', true); this.setControl('forward', true)
+          this.holdKey('space', true); this.holdKey('w', true)
           return
         }
         if (inWater) {
           // Hold jump to stay afloat; swim toward nearest land / user.
-          this.setControl('jump', true)
+          this.holdKey('space', true)
           if (!this.windowOpen) {
             const shore = this.findShore()
             const user = this.nearestEntity(null, { playersOnly: true })
             const goal = shore || (user ? user.entity.position : null)
             if (goal) {
               this.smoothLookAt({ x: goal.x, y: pos.y + 1.2, z: goal.z }).catch(() => {})
-              this.setControl('forward', true)
-              this.setControl('sprint', false)
+              this.holdKey('w', true)
+              this.holdKey('ctrl', false)
             }
           }
           return
@@ -1617,7 +1647,7 @@ class JavaBot {
     if (bot.entity.position.distanceTo(target.offset(0.5, 0.5, 0.5)) > 4) {
       await this.doGoto(target.x + 0.5, target.y, target.z + 0.5, 2.6)
     }
-    await bot.equip(item, 'hand')
+    await this.selectItem(item, 'hand')
     await sleep(150)
     const faces = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]
     for (const [dx, dy, dz] of faces) {
@@ -1794,15 +1824,15 @@ class JavaBot {
   async doEquip (name) {
     const item = this.bot.inventory.items().find(i => i.name.toLowerCase().includes(name.toLowerCase()))
     if (!item) return `no item matching ${name}`
-    await this.bot.equip(item, 'hand')
+    await this.selectItem(item, 'hand')
     return `equipped ${item.name}`
   }
 
   async doEat () {
     const food = this.bot.inventory.items().find(i => /bread|apple|beef|porkchop|chicken|carrot|potato|melon|berries|stew|cooked|mutton|rabbit|cod|salmon|cookie|pie|kelp/.test(i.name))
     if (!food) return 'no food in inventory'
-    await this.bot.equip(food, 'hand')
-    await this.bot.consume()
+    await this.selectItem(food, 'hand')
+    await this.holdRightClick(1800) // hold right click to eat
     return `ate ${food.name}`
   }
 
@@ -1847,12 +1877,12 @@ class JavaBot {
       const pitch = Number(look[2]) * Math.PI / 180
       return this.bot.look(yaw, pitch, false).then(() => `yaw=${look[1]} pitch=${look[2]}`)
     }
-    if (line === 'sneak on') { this.setControl('sneak', true); return 'sneak on' }
-    if (line === 'sneak off') { this.setControl('sneak', false); return 'sneak off' }
-    if (line === 'sprint on') { this.setControl('sprint', true); return 'sprint on' }
-    if (line === 'sprint off') { this.setControl('sprint', false); return 'sprint off' }
+    if (line === 'sneak on') { this.holdKey('shift', true); return 'shift key held (sneak)' }
+    if (line === 'sneak off') { this.holdKey('shift', false); return 'shift key released' }
+    if (line === 'sprint on') { this.holdKey('ctrl', true); return 'ctrl key held (sprint)' }
+    if (line === 'sprint off') { this.holdKey('ctrl', false); return 'ctrl key released' }
     if (line === 'swing') { this.bot.swingArm(); return 'swung' }
-    if (line === 'use') { try { this.bot.activateItem(); setTimeout(() => { try { this.bot.deactivateItem() } catch {} }, 400) } catch (e) { return 'use failed: ' + e.message } return 'used held item' }
+    if (line === 'use') { this.holdRightClick(400).catch(() => {}); return 'right click: used held item' }
     if (line === 'come') { const t = this.nearestEntity(null, { playersOnly: true }); return t ? this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z, 2) : 'no player known' }
     if (line === 'attack') return this.doAttack(null)
     const attackFilter = line.match(/^attack (\S+)$/)
