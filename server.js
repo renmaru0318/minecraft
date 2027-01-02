@@ -28,6 +28,7 @@ const { AuthCacheStore } = require('./auth-cache')
 const { createFriendClient } = require('./friend')
 const { createSessionClient, patchXboxClient } = require('./sessions')
 const { createServerClient, probeServer, udpPing, getJoinDiag } = require('./join-server')
+const { JavaBot } = require('./java-bot')
 try {
   patchXboxClient(require('prismarine-xbox-services').XboxClient, log)
 } catch (e) {
@@ -43,6 +44,7 @@ const DEFAULT_HOST = process.env.JOIN_HOST_GAMERTAG || 'renmaru0318'
 function log (...args) { console.log(new Date().toISOString(), ...args) }
 
 const core = new BotCore(USERNAME)
+const javaBot = new JavaBot(process.env.JAVA_USERNAME || 'Muse')
 const authCache = new AuthCacheStore().seedFromEnv()
 
 let syncTimer = null
@@ -500,6 +502,9 @@ function publicStatus () {
     cacheSeededFrom: authCache.seededFrom,
     cacheDirty: authCache.dirty,
     udpTest: session.udpTest,
+    javaPhase: javaBot.phase,
+    javaTarget: javaBot.target,
+    activeBot: javaBot.spawned ? 'java' : (core.state.spawned ? 'bedrock' : null),
     uptimeSec: Math.floor(process.uptime())
   }
 }
@@ -522,12 +527,30 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && path === '/status') {
-      return sendJson(res, 200, { ...publicStatus(), bot: core.status(), lastError: session.lastError, sessionsSeen: session.sessionsSeen })
+      return sendJson(res, 200, { ...publicStatus(), bot: core.status(), java: javaBot.status(), lastError: session.lastError, sessionsSeen: session.sessionsSeen })
     }
     if (req.method === 'POST' && path === '/command') {
       const body = await readBody(req)
-      const result = core.handleCommand(body.command ?? '')
-      return sendJson(res, 200, { ok: true, result, phase: session.phase })
+      // Route to whichever bot is spawned (Java preferred when both are
+      // up); body.target ('java' | 'bedrock') forces a side.
+      const useJava = body.target === 'java' || (body.target !== 'bedrock' && (javaBot.spawned || javaBot.phase === 'connecting'))
+      const result = useJava ? await javaBot.handleCommand(body.command ?? '') : core.handleCommand(body.command ?? '')
+      return sendJson(res, 200, { ok: true, result, bot: useJava ? 'java' : 'bedrock', phase: session.phase, javaPhase: javaBot.phase })
+    }
+    if (req.method === 'POST' && path === '/join-java') {
+      // Join a Java server (Aternos Paper + Geyser/Floodgate, Cracked)
+      // via mineflayer offline auth over TCP. Body: {host, port?,
+      // username?, version?}. Port defaults to 25565 (Aternos Java).
+      const body = await readBody(req)
+      const host = String(body.host || '').trim()
+      const port = Number(body.port || 25565)
+      if (!/^[A-Za-z0-9.-]+$/.test(host)) return sendJson(res, 400, { ok: false, error: 'host required (hostname or IP)' })
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return sendJson(res, 400, { ok: false, error: 'bad port' })
+      const result = javaBot.connect({ host, port, username: body.username, version: body.version })
+      return sendJson(res, 200, { ok: true, ...result })
+    }
+    if (req.method === 'POST' && path === '/disconnect-java') {
+      return sendJson(res, 200, javaBot.disconnect('http request'))
     }
     if (req.method === 'POST' && (path === '/auth/start' || path === '/join')) {
       const body = await readBody(req)
@@ -589,6 +612,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, host, port, udpPing: await udpPing(host, port) })
     }
     if (req.method === 'POST' && path === '/disconnect') {
+      javaBot.disconnect('http request')
       return sendJson(res, 200, disconnect('http request'))
     }
     if (req.method === 'POST' && path === '/auth/reset') {

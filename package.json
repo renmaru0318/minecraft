@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "bedrock-protocol": "3.62.0",
+    "mineflayer": "^4.39.1",
     "nethernet": "1.1.2",
     "prismarine-auth": "3.1.1",
     "prismarine-xbox-services": "github:PrismarineJS/prismarine-xbox-services#052a9676f514c5470a723651b1dbb1adcf238944"
