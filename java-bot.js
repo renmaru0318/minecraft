@@ -160,7 +160,10 @@ class JavaBot {
       this.chatHistory.push(entry)
       if (this.chatHistory.length > 20) this.chatHistory.splice(0, this.chatHistory.length - 20)
       if (from === name) this.lastChatEcho = message
-      else this.lastChatFrom = entry
+      else {
+        this.lastChatFrom = entry
+        this.handleChatInstruction(from, message).catch(e => log('[java] chat instruction error', e.message))
+      }
     })
     bot.on('messagestr', (message) => {
       // System lines (join/leave/death etc.) for diagnosis.
@@ -703,7 +706,11 @@ class JavaBot {
             }
             return score(a) - score(b)
           })
-        if (!candidates.length) break
+        if (!candidates.length) {
+          const got = await this.digDownForStone(want - (cobbleCount() - before))
+          dug += got
+          break
+        }
         const { p } = candidates[0]
         tried.add(`${p.x},${p.y},${p.z}`)
         // If it is the block under our own feet, step aside first so we
@@ -861,7 +868,7 @@ class JavaBot {
         if (!made) break
         // manualCraft may make a different plank type than the recipe
         // variant wanted; that is fine, chooseRecipe re-scores after.
-        if (made !== name) break
+        if (made !== name) return this.countItem(/_planks$/) >= 2
       }
       return this.countById(id) >= need
     }
@@ -1371,6 +1378,62 @@ class JavaBot {
     }
   }
 
+  // Dig a 1x1 column beside us (never under our feet) down to stone,
+  // then mine stone from its walls. Fallback when no stone is exposed.
+  async digDownForStone (want) {
+    const bot = this.bot
+    let dug = 0
+    const me = bot.entity.position.floored()
+    for (const [ox, oz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, -2]]) {
+      if (dug >= want) break
+      const colX = me.x + ox; const colZ = me.z + oz
+      // Stand next to the column.
+      await this.doGoto(colX + 0.5, me.y, colZ + 0.5, 1.6)
+      for (let depth = 1; depth <= 7 && dug < want && this.spawned; depth++) {
+        const p = me.offset(ox, -depth, oz)
+        const block = bot.blockAt(p)
+        if (!block || block.name === 'air' || block.name === 'cave_air') break
+        if (block.name === 'water' || block.name === 'lava' || block.name === 'bedrock') break
+        if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > 4.5) break
+        const isStone = /^(stone|cobblestone|deepslate)$/.test(block.name)
+        await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
+        try { await bot.dig(block) } catch { break }
+        if (isStone) { dug++; await sleep(300); await this.pickupNearby(6) }
+        await sleep(200)
+      }
+    }
+    return dug
+  }
+
+  // In-game chat instructions from renmaru0318: parse Japanese, act,
+  // and reply briefly in Minecraft chat.
+  async handleChatInstruction (from, message) {
+    const sender = String(from || '').replace(/^\./, '')
+    if (sender !== 'renmaru0318') return
+    const parsed = parseChatInstruction(message)
+    if (!parsed) return
+    log('[java] chat instruction:', message, '->', parsed.command || parsed.reply)
+    if (parsed.reply) {
+      try { this.bot.chat(parsed.reply.slice(0, 100)) } catch {}
+      return
+    }
+    if (parsed.command === '__summary__') {
+      try { this.bot.chat(this.summary().slice(0, 100)) } catch {}
+      return
+    }
+    if (parsed.command === '__inventory__') {
+      const inv = this.inventoryList().map(i => `${i.name}x${i.count}`).join(' ') || '何も持ってないよ'
+      try { this.bot.chat(inv.slice(0, 100)) } catch {}
+      return
+    }
+    try { this.bot.chat(parsed.ack || '了解！') } catch {}
+    const result = await this.handleCommand(parsed.command)
+    log('[java] chat instruction result:', result)
+    if (parsed.report) {
+      try { this.bot.chat(String(result).slice(0, 100)) } catch {}
+    }
+  }
+
   inventoryList () {
     if (!this.bot || !this.bot.inventory) return []
     return this.bot.inventory.items().map(i => ({ name: i.name, count: i.count, slot: i.slot }))
@@ -1563,8 +1626,52 @@ function probeJava (host, port) {
   })
 }
 
+// Parse a Japanese in-game chat instruction into a bot command / reply.
+function parseChatInstruction (raw) {
+  const t = String(raw || '').trim()
+  if (!t) return null
+  // Arithmetic: 1+1は？ / 3×4 / (2+3)*4 etc.
+  const calc = t.replace(/[？?。\s]/g, '').replace(/は$/, '').replace(/×/g, '*').replace(/÷/g, '/').replace(/＋/g, '+').replace(/－/g, '-')
+  if (/^[0-9+\-*/.()]+$/.test(calc) && /[+\-*/]/.test(calc) && /[0-9]/.test(calc)) {
+    try {
+      const v = Function('"use strict"; return (' + calc + ')')()
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        return { reply: `${calc.replace(/\*/g, '×').replace(/\//g, '÷')} = ${Math.round(v * 1000) / 1000} だよ！` }
+      }
+    } catch {}
+  }
+  const num = (t.match(/([0-9]+)\s*個/) || [])[1]
+  const has = (...words) => words.some(w => t.includes(w))
+  if (has('こんにちは', 'やっほー', 'おはよう', 'こんばんは')) return { reply: 'こんにちは！Museだよ✨' }
+  if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/木掘って/石掘って/倒して/止まって とか言ってね！' }
+  if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: null }
+  if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: null }
+  if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
+  if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
+  if (has('ついてきて', 'ついてこい', 'こっちきて', 'こっち来て', '来て')) return { command: 'follow start', ack: 'ついて行くね！' }
+  if (has('こっち向いて', 'こっちむいて', 'こっち見て', 'こっちみて', '俺見て', 'おれみて')) return { command: 'look player', ack: 'こっち向いたよ！' }
+  if (has('木掘って', '木を掘って', '木ほって', '木をほって', '伐採') || /木を?[0-9]+個(掘って|ほって)/.test(t)) return { command: `chop ${num || 3}`, ack: '木を掘るね！', report: true }
+  if (has('石掘って', '石を掘って', '石ほって', '石をほって', '採掘') || /石を?[0-9]+個(掘って|ほって)/.test(t)) return { command: `mine stone ${num || 3}`, ack: '石を掘るね！', report: true }
+  if (has('倒して', 'たおして', 'モンスター', '戦って', 'たたかって', '攻撃')) return { command: 'combat start', ack: '倒しに行くね！', report: true }
+  if (has('作業台作って', '作業台つくって')) return { command: 'craft crafting_table', ack: '作業台作るね！', report: true }
+  if (has('作業台置いて', '作業台おいて')) return { command: 'placeitem crafting_table', ack: '作業台置くね！', report: true }
+  if (has('ツルハシ作って', 'つるはし作って')) return { command: 'craft wooden_pickaxe', ack: 'ツルハシ作るね！', report: true }
+  if (has('棒作って', '棒つくって')) return { command: 'craft stick', ack: '棒作るね！', report: true }
+  if (has('落として', 'おとして', 'ドロップ')) return { command: 'drop', ack: '落とすね！' }
+  if (has('拾って', 'ひろって')) return { command: 'pickup', ack: '拾うね！', report: true }
+  if (has('食べて', 'たべて')) return { command: 'eat', ack: '食べるね！', report: true }
+  if (has('泳いで', 'およいで')) return { command: 'swim 5', ack: '泳ぐね！' }
+  if (has('寝て', 'ねて')) return { command: 'sleep', ack: '寝るね！', report: true }
+  if (has('ドア')) return { command: 'door', ack: 'ドア使うね！', report: true }
+  if (has('しゃがんで', 'スニーク')) return { command: 'sneak on', ack: 'しゃがんだよ！' }
+  if (has('立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
+  if (has('振って', 'ふって', 'パンチ')) return { command: 'swing', ack: 'えい！' }
+  if (has('逃げて', 'にげて')) return { command: 'flee 3', ack: '逃げるね！' }
+  return null
+}
+
 function round1 (n) { return Math.round(n * 10) / 10 }
 function roundPos (p) { return { x: round1(p.x), y: round1(p.y), z: round1(p.z) } }
 function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 
-module.exports = { JavaBot, probeJava }
+module.exports = { JavaBot, probeJava, parseChatInstruction }
