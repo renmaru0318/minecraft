@@ -70,18 +70,56 @@ function installNetherNetPatch (log = console.log) {
       this.identity = identity
       log('[join-server] attached self-signed identity')
     }
+    // HTTP signalling is full-ICE (no trickle): the offer must already
+    // carry every candidate, and behind Render's NAT a host candidate is
+    // a private IP the server cannot reach. STUN gives a srflx candidate.
+    if (!this.credentials || !this.credentials.length) {
+      this.credentials = [{ urls: 'stun:stun.l.google.com:19302' }]
+    }
+    // Default 5s inactivity budget after the answer is tight for
+    // ICE+DTLS on Render free CPU; real clients get ~20s.
+    this.inactivityTimeoutMs = 20000
     this.signalHandler = async (signal) => {
       if (signal.type !== SignalType.ConnectRequest) return
       const url = `http://${host}:${port}/v1/join/${self.networkId.toString()}`
       try {
+        // nethernet signals the offer as soon as setLocalDescription
+        // resolves, before ICE gathering finishes, so signal.data has
+        // no candidates. Wait for gathering, then send the complete
+        // local description with identity re-attached.
+        const rtc = self.rtcConnection
+        if (rtc && rtc.iceGatheringState !== 'complete') {
+          await Promise.race([
+            new Promise(resolve => {
+              const check = () => { if (rtc.iceGatheringState === 'complete') resolve() }
+              rtc.addEventListener?.('icegatheringstatechange', check)
+              const prev = rtc.onicegatheringstatechange
+              rtc.onicegatheringstatechange = (e) => { prev?.(e); check() }
+              check()
+            }),
+            new Promise(resolve => setTimeout(resolve, 4000))
+          ])
+        }
+        let offer = rtc?.localDescription?.sdp || signal.data
+        if (self.identity) {
+          try {
+            offer = require('nethernet/src/identity').attachIdentity(offer, self.identity)
+          } catch (e) {
+            log('[join-server] attachIdentity failed, using signal offer', e && e.message)
+            offer = signal.data
+          }
+        }
+        const candLines = s => (String(s).match(/^a=candidate:.*$/gm) || [])
+        log('[join-server] offer candidates:', JSON.stringify(candLines(offer)))
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/sdp' },
-          body: signal.data
+          body: offer
         })
         const text = await res.text()
         log('[join-server] signalling POST', url, '->', res.status, JSON.stringify(text.slice(0, 60)))
-        if (onSignal) onSignal({ status: res.status, body: text.slice(0, 120) })
+        log('[join-server] answer candidates:', JSON.stringify(candLines(text)))
+        if (onSignal) onSignal({ status: res.status, body: text.slice(0, 120), offerCandidates: candLines(offer), answerCandidates: candLines(text) })
         if (text.startsWith('v=')) {
           self.handleSignal(new SignalStructure(SignalType.ConnectResponse, signal.connectionId, text, self.serverNetworkId))
         } else {
