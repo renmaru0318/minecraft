@@ -48,6 +48,9 @@ class JavaBot {
     this.lastCombatResult = null
     this.lastChatEcho = null
     this.lastChatFrom = null
+    this.chatHistory = [] // [{from,message,at}] newest last, max 20
+    this.systemMessages = []
+    this.lastDeathAt = null
     this.onQuit = null
     this.detour = null // { side:'left'|'right', until, tries }
     this.lastMovePos = null
@@ -120,10 +123,22 @@ class JavaBot {
     })
     bot.on('chat', (from, message) => {
       log('[java] chat:', from, message)
+      const entry = { from, message, at: Date.now() }
+      this.chatHistory.push(entry)
+      if (this.chatHistory.length > 20) this.chatHistory.splice(0, this.chatHistory.length - 20)
       if (from === name) this.lastChatEcho = message
-      else this.lastChatFrom = { from, message, at: Date.now() }
+      else this.lastChatFrom = entry
+    })
+    bot.on('messagestr', (message) => {
+      // System lines (join/leave/death etc.) for diagnosis.
+      if (/joined|left|died|was slain|fell|drowned|blew up|starved/.test(message)) {
+        this.systemMessages.push({ message, at: Date.now() })
+        if (this.systemMessages.length > 20) this.systemMessages.shift()
+        log('[java] system:', message)
+      }
     })
     bot.on('death', () => {
+      this.lastDeathAt = Date.now()
       log('[java] died, respawning')
       this.stopCombat('died')
       setTimeout(() => { try { bot.respawn() } catch {} }, 1000)
@@ -444,6 +459,25 @@ class JavaBot {
 
   // "Chop N logs": repeatedly find the nearest log, walk to it, dig it,
   // until N logs are dug, then come back near the user.
+  // Walk over nearby dropped items to pick them up.
+  async pickupNearby (maxDist = 16) {
+    let picked = 0
+    for (let i = 0; i < 8 && this.spawned; i++) {
+      const items = Object.values(this.bot.entities || {})
+        .filter(e => e && e.name === 'item' && e.position &&
+          this.bot.entity.position.distanceTo(e.position) <= maxDist)
+        .sort((a, b) => this.bot.entity.position.distanceTo(a.position) - this.bot.entity.position.distanceTo(b.position))
+      if (!items.length) break
+      const before = this.bot.inventory.items().reduce((a, x) => a + x.count, 0)
+      await this.doGoto(items[0].position.x, items[0].position.y, items[0].position.z, 0.6)
+      await sleep(500)
+      const after = this.bot.inventory.items().reduce((a, x) => a + x.count, 0)
+      if (after > before) picked += after - before
+      else break
+    }
+    return picked
+  }
+
   async doChop (count = 3) {
     const bot = this.bot
     const want = Math.max(1, Math.min(64, Math.floor(count) || 3))
@@ -468,7 +502,8 @@ class JavaBot {
         await this.smoothLookAt(block.position.offset(0.5, 0.5, 0.5), true)
         await bot.dig(block)
         dug++
-        await sleep(150)
+        await sleep(400)
+        await this.pickupNearby(8) // collect the dropped log
       }
       const t = this.nearestEntity(null, { playersOnly: true })
       let back = false
@@ -700,6 +735,7 @@ class JavaBot {
     if (line === 'eat') return this.doEat()
     const craft = line.match(/^craft (\S+)$/)
     if (craft) return this.doCraft(craft[1])
+    if (line === 'pickup') return this.pickupNearby(24).then(n => `picked up ${n} item(s)`)
     const placeItem = line.match(/^placeitem (\S+)$/)
     if (placeItem) return this.doPlaceItem(placeItem[1])
     if (line === 'status') return JSON.stringify(this.status())
@@ -726,6 +762,9 @@ class JavaBot {
       inventory: this.inventoryList().slice(0, 40),
       lastChatEcho: this.lastChatEcho,
       lastChatFrom: this.lastChatFrom,
+      chatHistory: this.chatHistory,
+      systemMessages: this.systemMessages,
+      lastDeathAt: this.lastDeathAt,
       lastError: this.lastError,
       spawnedAt: this.spawnedAt,
       diag: this.diag
