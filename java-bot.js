@@ -519,6 +519,44 @@ class JavaBot {
     return this.bot.inventory.items().filter(i => re.test(i.name)).reduce((a, i) => a + i.count, 0)
   }
 
+  // Manual 2x2 inventory crafting via window clicks. bot.craft() times
+  // out waiting for updateSlot through ViaVersion on this server and
+  // eats materials, so planks/table are done by hand here.
+  async manualCraft (ingredientRe, gridSlots) {
+    const bot = this.bot
+    // Return anything left in the crafting grid first.
+    for (const slot of [1, 2, 3, 4]) {
+      if (bot.inventory.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+    }
+    if (bot.inventory.selectedItem) {
+      const empty = bot.inventory.firstEmptySlotRange(9, 45)
+      if (empty !== null) await bot.clickWindow(empty, 0, 0)
+      await sleep(200)
+    }
+    const ing = bot.inventory.items().find(i => ingredientRe.test(i.name))
+    if (!ing) return null
+    await bot.clickWindow(ing.slot, 0, 0) // pick up stack
+    await sleep(250)
+    for (const slot of gridSlots) {
+      await bot.clickWindow(slot, 1, 0) // right-click: place 1
+      await sleep(250)
+    }
+    // Put the rest of the stack back.
+    if (bot.inventory.selectedItem) { await bot.clickWindow(ing.slot, 0, 0); await sleep(250) }
+    const result = bot.inventory.slots[0]
+    if (!result) {
+      // Take ingredients back out.
+      for (const slot of gridSlots) {
+        if (bot.inventory.slots[slot]) { await bot.clickWindow(slot, 0, 1); await sleep(200) }
+      }
+      return null
+    }
+    const resultName = result.name
+    await bot.clickWindow(0, 0, 1) // shift-click result into inventory
+    await sleep(400)
+    return resultName
+  }
+
   async craftByName (name, count = 1) {
     const item = this.bot.registry?.itemsByName?.[name]
     if (!item) return `unknown item ${name}`
@@ -541,16 +579,17 @@ class JavaBot {
           }
           const logItem = this.bot.inventory.items().find(i => /(_log|_stem)$/.test(i.name))
           if (!logItem) return 'no log available to make planks'
-          const planksName = logItem.name.replace(/(_log|_stem)$/, '_planks').replace(/^stripped_/, '')
-          const r = await this.craftByName(planksName, 1)
-          if (!r.startsWith('crafted')) return r
+          const made = await this.manualCraft(/(_log|_stem)$/, [1])
+          if (!made) return 'manual planks craft failed (no result)'
         }
-        return await this.craftByName('crafting_table', 1)
+        const made = await this.manualCraft(/_planks$/, [1, 2, 3, 4])
+        return made === 'crafting_table' ? 'crafted crafting_table x1' : `manual table craft failed (result=${made})`
       }
       if (!target) { // planks from any log
         const logItem = this.bot.inventory.items().find(i => /(_log|_stem)$/.test(i.name))
         if (!logItem) return 'no log in inventory'
-        target = logItem.name.replace(/(_log|_stem)$/, '_planks').replace(/^stripped_/, '')
+        const made = await this.manualCraft(/(_log|_stem)$/, [1])
+        return made ? `crafted ${made}` : 'manual planks craft failed'
       }
       return await this.craftByName(target, 1)
     } catch (e) {
