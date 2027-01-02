@@ -15,8 +15,9 @@
 //   mine [stone] [n] | mine iron [n] (cave/exposed iron ore hunt) |
 //   scout village-lava [minutes] [radius] | scout scan | status | quit
 // Java extras: goto <x> <y> <z> | pillar [n] | inventory | equip <name> | eat
-// Combat/attack only target hostile mobs (never players, unless attack
-// is explicitly given "player" or a username).
+// Combat/attack only target hostile mobs; players are never attacked.
+// Standing defence auto-engages hostiles attacking/closing on the
+// user or bot, chases beyond 5 blocks, then returns and follows.
 //
 // Human-input discipline: the bot only acts through the same inputs a
 // person has -- W/A/S/D, Space, Shift, Q (drop), F (swap hands),
@@ -42,6 +43,50 @@ const HOSTILE = new Set([
   'creaking', 'ender_dragon', 'wither'
 ])
 function isHostile (e) { return Boolean(e && e.type !== 'player' && HOSTILE.has(e.name)) }
+
+const RANGED_HOSTILE = new Set([
+  'skeleton', 'stray', 'bogged', 'pillager', 'witch', 'blaze', 'ghast',
+  'guardian', 'elder_guardian', 'shulker', 'breeze', 'evoker', 'illusioner'
+])
+
+// Standing defence rule: engage a hostile that is attacking or
+// closing on renren / the bot, including a spider that has backed
+// off a little, but do not hunt unrelated mobs across the map.
+// Candidates carry distances to bot/user and closing speed (blocks/s,
+// positive = getting closer) computed from entity position history.
+function defenseThreatScore (c) {
+  if (!c || c.type === 'player' || !HOSTILE.has(c.name)) return -Infinity
+  const nearest = Math.min(c.distanceToBot ?? Infinity, c.distanceToUser ?? Infinity)
+  if (!Number.isFinite(nearest) || nearest > 18) return -Infinity
+  const closing = Math.max(c.closingToBot || 0, c.closingToUser || 0)
+  const ranged = RANGED_HOSTILE.has(c.name)
+  const imminent = nearest <= 7.5
+  const approaching = closing > 0.35 && nearest <= 16
+  const rangedThreat = ranged && nearest <= 16 && (closing > 0.1 || c.recentDamage || c.arrowNear)
+  const creeperThreat = c.name === 'creeper' && nearest <= 10
+  // Endermen are neutral until provoked: only step in when very close
+  // or clearly closing/damaging, rather than staring one down far away.
+  if (c.name === 'enderman' && !(nearest <= 5 || c.recentDamage || (closing > 1 && nearest <= 9))) {
+    return -Infinity
+  }
+  if (!(imminent || approaching || rangedThreat || creeperThreat || c.recentDamage)) return -Infinity
+  let score = 40 - nearest * 1.6 + Math.min(8, closing * 2)
+  if ((c.distanceToUser ?? Infinity) <= 7.5) score += 8 // protect renren first
+  if (c.name === 'creeper') score += 5
+  if (ranged) score += 2
+  if (c.recentDamage) score += 10
+  return score
+}
+
+function selectDefenseThreat (candidates) {
+  let best = null
+  let bestScore = -Infinity
+  for (const c of candidates || []) {
+    const score = defenseThreatScore(c)
+    if (score > bestScore) { bestScore = score; best = c }
+  }
+  return best ? { ...best, score: bestScore } : null
+}
 
 // Gatherable ores: block names, drop item, minimum pickaxe rank
 // (1 wooden, 2 stone, 3 iron) so a too-weak tool never wastes a drop.
@@ -417,6 +462,12 @@ class JavaBot {
     this.recentDrops = [] // [{x,y,z,at}] do not pick these back up
     this.pillarBusy = false
     this.lastPillarAt = 0
+    this.defenseEnabled = true // standing rule: protect renren + bot
+    this.defenseBusy = false
+    this.defenseSuppressedUntil = 0
+    this.entityHistory = new Map() // id -> {x,y,z,at,dBot,dUser}
+    this.lastHealth = null
+    this.lastDamageAt = 0
   }
 
   note (msg) {
@@ -981,7 +1032,7 @@ class JavaBot {
 
   // Face the entity, confirm the cursor is on it, only then attack.
   async attackVisible (e) {
-    if (!e?.position) return false
+    if (!e?.position || e.type === 'player') return false // never attack players
     if (this.bot.entity.position.distanceTo(e.position) > 3.6) return false
     this.focusDepth++
     try {
@@ -1023,7 +1074,7 @@ class JavaBot {
     if (this.pillarBusy) return 'pillar already in progress'
     if (!this.spawned || !this.bot?.entity) return 'pillar failed: not spawned'
     if (this.windowOpen) return 'pillar failed: window open'
-    if (this.combat) return 'pillar failed: in combat'
+    if (this.combat && !arguments[1]?.allowCombat) return 'pillar failed: in combat'
     const Vec3 = require('vec3')
     const want = Math.max(1, Math.min(12, Math.floor(blocks) || 1))
     const previousHeld = this.bot.heldItem?.name || null
@@ -1317,100 +1368,311 @@ class JavaBot {
   }
 
   async doAttack (filter) {
-    // Players are only attacked when explicitly named ("player" or a
-    // username); otherwise hostile mobs only, never the user.
-    const f = filter ? filter.toLowerCase() : null
-    const explicitPlayer = Boolean(f && (f === 'player' ||
-      Object.values(this.bot.entities || {}).some(e => e && e.type === 'player' &&
-        (e.username || '').toLowerCase().includes(f))))
-    const t = explicitPlayer
-      ? this.nearestEntity(f === 'player' ? null : filter, { playersOnly: true })
-      : this.nearestEntity(filter, { hostileOnly: true })
+    // Absolute rule: players are never attacked, even if named.
+    if (filter && (filter.toLowerCase() === 'player' ||
+        Object.values(this.bot.entities || {}).some(e => e && e.type === 'player' &&
+          (e.username || '').toLowerCase() === filter.toLowerCase()))) {
+      return 'players are never attacked'
+    }
+    const t = this.nearestEntity(filter, { hostileOnly: true, maxDistance: 18 })
     if (!t) return filter ? `no hostile mob matching ${filter}` : 'no hostile mob nearby'
-    if (t.distance > 3.6) return `${t.entity.username || t.entity.name} is ${round1(t.distance)}m away (out of reach, not attacking)`
+    if (t.distance > 3.6) {
+      const r = this.startCombat(filter, 0, { targetId: t.entity.id, manual: true })
+      return `${t.entity.name} is ${round1(t.distance)}m away; chasing it (${r})`
+    }
     const hit = await this.attackVisible(t.entity)
-    if (!hit) return `could not get cursor on ${t.entity.username || t.entity.name} (occluded?), not attacking`
-    return `attacked ${t.entity.username || t.entity.name} at ${round1(t.distance)}m`
+    if (!hit) return `could not get cursor on ${t.entity.name} (occluded?), not attacking`
+    return `attacked ${t.entity.name} at ${round1(t.distance)}m`
   }
 
-  startCombat (filter, lowHealth) {
+  equipBestWeapon () {
+    const rank = n => {
+      const tier = n.startsWith('netherite') ? 50 : n.startsWith('diamond') ? 40
+        : n.startsWith('iron') ? 30 : n.startsWith('stone') ? 20 : n.startsWith('golden') ? 12 : 10
+      const kind = n.endsWith('_sword') ? 5 : n.endsWith('_axe') ? 4
+        : n.endsWith('_pickaxe') ? 2 : n.endsWith('_shovel') ? 1 : 0
+      return tier + kind
+    }
+    const weapon = this.bot.inventory.items()
+      .filter(i => /(_sword|_axe|_pickaxe|_shovel)$/.test(i.name))
+      .sort((a, b) => rank(b.name) - rank(a.name))[0]
+    if (weapon && this.bot.heldItem?.name !== weapon.name) {
+      return this.selectItem(weapon, 'hand').then(() => weapon.name).catch(() => null)
+    }
+    return Promise.resolve(weapon?.name || null)
+  }
+
+  // Combat / standing defence. Manual combat and auto-defence share
+  // this loop: face the mob (never renren), chase it with WASD/Ctrl/
+  // Space even if it backs off beyond 5 blocks, and left-click only
+  // when the cursor is on it. The chase is bounded around renren /
+  // the starting anchor and by time, so distant unrelated mobs are
+  // not hunted. Players are never targeted.
+  startCombat (filter, lowHealth, opts = {}) {
     if (filter && filter.toLowerCase() === 'player') return 'combat never targets players'
-    // "Nearby" means within 5 blocks: never chase far-away mobs.
-    const first = this.nearestEntity(filter, { hostileOnly: true, maxDistance: 5 })
-    if (!first) return `no hostile mob within 5m${filter ? ' matching ' + filter : ''}`
-    this.stopCombat()
-    this.combat = { filter: filter || null, lowHealth: lowHealth || 0, startedAt: Date.now(), attacks: 0, targetId: first.entity.id }
-    let lastAttack = 0
+    let first = null
+    if (opts.targetId != null) {
+      const e = Object.values(this.bot.entities || {})
+        .find(x => x && x.id === opts.targetId && x.position && isHostile(x))
+      if (e) first = { entity: e, distance: this.bot.entity.position.distanceTo(e.position) }
+    }
+    if (!first) first = this.nearestEntity(filter, { hostileOnly: true, maxDistance: 18 })
+    if (!first) return `no hostile mob within 18m${filter ? ' matching ' + filter : ''}`
+    const wasDefense = Boolean(this.combat?.auto)
+    this.stopCombat('restart', { keepDefense: true })
+    const user = this.nearestEntity(null, { playersOnly: true })
+    const anchor = opts.anchor || (user ? user.entity.position.clone() : this.bot.entity.position.clone())
+    this.combat = {
+      filter: filter || null,
+      lowHealth: lowHealth || 0,
+      startedAt: Date.now(),
+      deadline: Date.now() + (opts.auto ? 60000 : 90000),
+      attacks: 0,
+      targetId: first.entity.id,
+      targetName: first.entity.name,
+      auto: Boolean(opts.auto),
+      manual: Boolean(opts.manual),
+      anchor,
+      lastSeenAt: Date.now(),
+      lastAttackAt: 0,
+      strafeSide: Math.random() < 0.5 ? 'a' : 'd',
+      strafeUntil: 0
+    }
+    if (opts.auto) this.defenseBusy = true
+    else if (wasDefense) this.defenseBusy = false
+    this.equipBestWeapon().catch(() => {})
     let tick = 0
     this.combatTimer = setInterval(async () => {
       if (!this.spawned || !this.combat || this.combatBusy) return
       this.combatBusy = true
       try {
-      tick++
-      if (this.combat.lowHealth && this.bot.health != null && this.bot.health <= this.combat.lowHealth) {
-        this.lastCombatResult = `retreated at health ${this.bot.health}`
-        this.stopCombat('low health')
-        this.doFlee(3)
-        return
-      }
-      // Stick to the locked target (no target switching = no spinning);
-      // only acquire a new one within 5m when it is gone.
-      let target = Object.values(this.bot.entities || {}).find(e => e && e.id === this.combat.targetId && e.position && isHostile(e))
-      if (!target) {
-        const next = this.nearestEntity(this.combat.filter, { hostileOnly: true, maxDistance: 5 })
-        if (!next) {
-          this.lastCombatResult = `target gone after ${this.combat.attacks} attacks`
-          this.stopCombat('target gone')
-          this.clearControls()
+        tick++
+        const combat = this.combat
+        if (Date.now() > combat.deadline) {
+          this.lastCombatResult = `defence timed out after ${combat.attacks} attacks`
+          this.stopCombat('defence timeout')
           return
         }
-        target = next.entity
-        this.combat.targetId = target.id
-      }
-      const distance = this.bot.entity.position.distanceTo(target.position)
-      if (distance > 10) { // knocked/ran too far: do not chase across the map
-        this.lastCombatResult = `target too far (${round1(distance)}m) after ${this.combat.attacks} attacks`
-        this.stopCombat('target too far')
-        this.clearControls()
-        return
-      }
-      // Face the mob (not the user). Turn fast when it is behind us,
-      // and do not walk forward until we are actually facing it --
-      // otherwise we stride toward the user while fighting backwards.
-      const aimPoint = target.position.offset(0, (target.height || 1.8) * 0.85, 0)
-      const yawDiff = Math.abs(this.yawDiffTo(aimPoint))
-      try { await this.smoothLookAt(aimPoint, false, yawDiff > 0.8 ? 0.65 : 0.3) } catch {}
-      const facing = Math.abs(this.yawDiffTo(aimPoint)) < 0.55
-      this.checkStuck(distance > 3 && facing)
-      if (facing) this.applyDetour(); else { this.holdKey('a', false); this.holdKey('d', false) }
-      this.holdKey('w', distance > 3 && facing)
-      this.holdKey('s', distance < 1.6 && facing)
-      this.holdKey('ctrl', false)
-      if (distance > 3 && facing && this.bot.entity.onGround && this.cursorBlock(1.2)) this.doJump()
-      if (distance <= 3.4 && facing && Date.now() - lastAttack >= 600) {
-        lastAttack = Date.now()
-        // Attack only with the cursor on the mob and a clear line of
-        // sight; a block in front means no swing through it.
-        if (await this.attackVisible(target)) this.combat.attacks++
-      }
+        if (combat.lowHealth && this.bot.health != null && this.bot.health <= combat.lowHealth) {
+          this.lastCombatResult = `retreated at health ${this.bot.health}`
+          this.stopCombat('low health')
+          this.doFlee(3)
+          return
+        }
+        // Stick to the locked target while it lives; a spider that
+        // jumps/climbs away is still chased. Only when it is gone do
+        // we look for the next genuine threat.
+        let target = Object.values(this.bot.entities || {})
+          .find(e => e && e.id === combat.targetId && e.position && isHostile(e))
+        if (target) combat.lastSeenAt = Date.now()
+        if (!target) {
+          const next = combat.auto
+            ? this.findDefenseThreat()
+            : this.nearestEntity(combat.filter, { hostileOnly: true, maxDistance: 18 })
+          const nextEntity = next?.entity || null
+          if (!nextEntity) {
+            this.lastCombatResult = `${combat.targetName || 'target'} gone after ${combat.attacks} attacks`
+            this.stopCombat('target gone')
+            return
+          }
+          target = nextEntity
+          combat.targetId = target.id
+          combat.targetName = target.name
+          combat.lastSeenAt = Date.now()
+        }
+        const me = this.bot.entity.position
+        const distance = me.distanceTo(target.position)
+        const userNow = this.nearestEntity(null, { playersOnly: true })
+        const anchorDist = Math.hypot(target.position.x - combat.anchor.x, target.position.z - combat.anchor.z)
+        const userDist = userNow ? target.position.distanceTo(userNow.entity.position) : Infinity
+        // Chase bound: far beyond the old 5m, but not across the map
+        // or away from renren into unrelated territory.
+        if (distance > 28 || (anchorDist > 34 && userDist > 24)) {
+          this.lastCombatResult = `stopped chase at ${round1(distance)}m after ${combat.attacks} attacks`
+          this.stopCombat('target too far')
+          return
+        }
+        if (tick % 5 === 0) await this.equipBestWeapon()
+        const aimPoint = target.position.offset(0, (target.height || 1.8) * 0.85, 0)
+        const yawDiff = Math.abs(this.yawDiffTo(aimPoint))
+        try { await this.smoothLookAt(aimPoint, false, yawDiff > 0.8 ? 0.65 : 0.3) } catch {}
+        if (!this.combat || this.combat !== combat) return
+        const facing = Math.abs(this.yawDiffTo(aimPoint)) < 0.55
+        const flat = Math.hypot(target.position.x - me.x, target.position.z - me.z)
+        const rise = target.position.y - me.y
+        // Target on a ledge / spider on a wall above us: pillar up
+        // under our own feet (look down, Space, right-click) instead
+        // of pushing into the wall forever.
+        if (facing && rise > 2.1 && flat < 5 && this.bot.entity.onGround &&
+            choosePillarItem(this.bot.inventory.items())) {
+          this.clearControls()
+          await this.pillarUp(1, { allowCombat: true })
+          return
+        }
+        this.checkStuck(distance > 3 && facing)
+        if (facing) this.applyDetour(); else { this.holdKey('a', false); this.holdKey('d', false) }
+        const creeper = target.name === 'creeper'
+        const retreat = creeper && distance < 3.1
+        this.holdKey('w', !retreat && distance > (creeper ? 3.0 : 2.7) && facing)
+        this.holdKey('s', facing && (retreat || distance < 1.5))
+        this.holdKey('ctrl', facing && (retreat || distance > 4.5))
+        // Strafe while closing on ranged mobs so arrows miss.
+        if (RANGED_HOSTILE.has(target.name) && distance > 4 && facing) {
+          if (Date.now() > combat.strafeUntil) {
+            combat.strafeSide = combat.strafeSide === 'a' ? 'd' : 'a'
+            combat.strafeUntil = Date.now() + 700
+          }
+          this.holdKey('a', combat.strafeSide === 'a')
+          this.holdKey('d', combat.strafeSide === 'd')
+        }
+        if (!retreat && distance > 3 && facing && this.bot.entity.onGround && this.cursorBlock(1.2)) {
+          this.doJump()
+        }
+        const attackGap = creeper ? 700 : 550
+        if (!retreat && distance <= 3.4 && facing &&
+            Date.now() - combat.lastAttackAt >= attackGap) {
+          combat.lastAttackAt = Date.now()
+          if (await this.attackVisible(target)) combat.attacks++
+          if (creeper && this.combat === combat) {
+            // Hit-and-run: back out of explosion range after a swing.
+            this.holdKey('w', false); this.holdKey('s', true); this.holdKey('ctrl', true)
+          }
+        }
+      } catch (e) {
+        log('[java] combat tick error', e.message)
       } finally { this.combatBusy = false }
     }, 200)
-    return `combat started${filter ? ' vs ' + filter : ''} vs ${first.entity.name} at ${round1(first.distance)}m`
+    return `${opts.auto ? 'defending' : 'combat started'} vs ${first.entity.name} at ${round1(first.distance)}m`
   }
 
-  stopCombat (why) {
+  stopCombat (why, opts = {}) {
     if (this.combatTimer) { clearInterval(this.combatTimer); this.combatTimer = null }
-    const wasFighting = Boolean(this.combat)
-    if (this.combat && why) log('[java] combat stopped:', why)
+    const was = this.combat
+    if (was && why) log('[java] combat stopped:', why)
     this.combat = null
     this.combatBusy = false
-    // Fighting done: go back to renren and follow (unless he told us
-    // to stop / flee / died, where follow resumes via wantFollow).
-    if (wasFighting && this.spawned && !['stop', 'flee', 'died'].includes(why) &&
-        !String(why || '').startsWith('cancel')) {
-      this.startFollow()
+    if (was?.auto && !opts.keepDefense) this.defenseBusy = false
+    if (!was || opts.keepDefense) return 'combat stopped'
+    this.clearControls()
+    const cancelled = String(why || '').startsWith('cancel')
+    if (this.spawned && !['stop', 'flee', 'died', 'restart'].includes(why) && !cancelled) {
+      // Threat handled: return to renren, then resume follow. If a
+      // chat instruction was paused for defence, the queue runner
+      // resumes it after this (it waits while defence is busy).
+      const gen = this.actionGen
+      if (was.auto) { this.defenseBusy = true; this.defenseReturning = true }
+      ;(async () => {
+        try {
+          const user = this.nearestEntity(null, { playersOnly: true })
+          if (user && gen === this.actionGen && !this.combat) {
+            const p = user.entity.position
+            const d = this.bot.entity.position.distanceTo(p)
+            if (d > 3.2) await this.doGoto(p.x, p.y, p.z, 2.2, { gen, timeoutMs: 30000 })
+          }
+        } catch {}
+        if (was.auto) { this.defenseBusy = false; this.defenseReturning = false }
+        if (this.spawned && gen === this.actionGen && !this.combat && !this.pendingInstruction) {
+          this.startFollow()
+        }
+        if (this.pendingInstruction) {
+          this.runInstructionQueue().catch(e => log('[java] instruction queue error', e.message))
+        }
+      })()
     }
     return 'combat stopped'
+  }
+
+  // Build defence candidates from loaded hostile entities, using
+  // position history to tell "closing on renren/bot" from a mob that
+  // merely exists somewhere in loaded chunks.
+  findDefenseThreat () {
+    if (!this.spawned || !this.bot?.entity) return null
+    const me = this.bot.entity.position
+    const user = this.nearestEntity(null, { playersOnly: true })
+    const userPos = user?.entity?.position || null
+    const now = Date.now()
+    const recentDamage = now - (this.lastDamageAt || 0) < 6000
+    const arrowNear = Object.values(this.bot.entities || {}).some(e => {
+      if (!e?.position || !/arrow/.test(e.name || '')) return false
+      return me.distanceTo(e.position) < 7 ||
+        (userPos && userPos.distanceTo(e.position) < 7)
+    })
+    const candidates = []
+    for (const e of Object.values(this.bot.entities || {})) {
+      if (!isHostile(e) || !e.position) continue
+      const dBot = me.distanceTo(e.position)
+      const dUser = userPos ? userPos.distanceTo(e.position) : Infinity
+      const hist = this.entityHistory.get(e.id)
+      let closingToBot = 0; let closingToUser = 0
+      if (hist && now > hist.at) {
+        const dt = (now - hist.at) / 1000
+        if (dt >= 0.15 && dt <= 3) {
+          closingToBot = (hist.dBot - dBot) / dt
+          if (Number.isFinite(hist.dUser) && Number.isFinite(dUser)) {
+            closingToUser = (hist.dUser - dUser) / dt
+          }
+        }
+      }
+      candidates.push({
+        entity: e, id: e.id, name: e.name, type: e.type,
+        distanceToBot: dBot, distanceToUser: dUser,
+        closingToBot, closingToUser, recentDamage, arrowNear
+      })
+    }
+    return selectDefenseThreat(candidates)
+  }
+
+  updateEntityHistory () {
+    if (!this.bot?.entity) return
+    const me = this.bot.entity.position
+    const user = this.nearestEntity(null, { playersOnly: true })
+    const userPos = user?.entity?.position || null
+    const now = Date.now()
+    const seen = new Set()
+    for (const e of Object.values(this.bot.entities || {})) {
+      if (!e?.position || e.type === 'player') continue
+      seen.add(e.id)
+      const prev = this.entityHistory.get(e.id)
+      // Keep a ~0.6s-old sample so closing speed is meaningful.
+      if (!prev || now - prev.at >= 600) {
+        this.entityHistory.set(e.id, {
+          x: e.position.x, y: e.position.y, z: e.position.z, at: now,
+          dBot: me.distanceTo(e.position),
+          dUser: userPos ? userPos.distanceTo(e.position) : Infinity
+        })
+      }
+    }
+    for (const id of this.entityHistory.keys()) {
+      if (!seen.has(id)) this.entityHistory.delete(id)
+    }
+  }
+
+  // Standing rule entry point, called from the safety loop. Defence
+  // pre-empts follow/work; a paused chat instruction is re-queued
+  // and resumes afterwards. Never targets players.
+  maybeAutoDefend () {
+    if (!this.defenseEnabled || !this.spawned || !this.bot?.entity) return false
+    if (this.combat || (this.defenseBusy && !this.defenseReturning) || this.pillarBusy) return false
+    if (Date.now() < (this.defenseSuppressedUntil || 0)) return false
+    if (this.bot.health != null && this.bot.health <= 0) return false
+    if (this.inWater || this.windowOpen) return false
+    const threat = this.findDefenseThreat()
+    if (!threat) return false
+    log('[java] auto-defence:', threat.name,
+      'dBot', round1(threat.distanceToBot), 'dUser', round1(threat.distanceToUser))
+    this.defenseBusy = true
+    if (this.activeInstruction && !this.pendingInstruction) {
+      // Pause, do not lose, the current chat instruction.
+      this.pendingInstruction = this.activeInstruction
+    }
+    this.defenseReturning = false
+    this.cancelCurrent('auto-defence vs ' + threat.name)
+    this.defenseBusy = true // cancelCurrent cleared it via stopCombat
+    const r = this.startCombat(null, 0, { targetId: threat.id, auto: true })
+    log('[java] auto-defence start:', r)
+    if (!this.combat) { this.defenseBusy = false; return false }
+    this.botChat(`${threat.name}が襲ってきてるから守るね！`, true)
+    return true
   }
 
   doFlee (seconds) {
@@ -1774,38 +2036,24 @@ class JavaBot {
       : { ok: false, reason: '必要なツルハシを準備できなかったよ' }
   }
 
-  // Self-defence while gathering: face the hostile mob (never a
-  // player), keep the cursor on it, left-click. Creepers get distance.
-  async defendSelf (gen, maxMs = 20000) {
-    const deadline = Date.now() + maxMs
-    let fought = false
-    while (this.spawned && gen === this.actionGen && Date.now() < deadline) {
-      const t = this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })
-      if (!t) break
-      fought = true
-      const weapon = this.bot.inventory.items()
-        .filter(i => /(_sword|_axe|_pickaxe)$/.test(i.name))
-        .sort((a, b) => (/sword/.test(b.name) - /sword/.test(a.name)))[0]
-      if (weapon && this.bot.heldItem?.name !== weapon.name) {
-        try { await this.selectItem(weapon, 'hand') } catch {}
-      }
-      const e = t.entity
-      const aim = e.position.offset(0, (e.height || 1.8) * 0.85, 0)
-      await this.smoothLookAt(aim, false, 0.65).catch(() => {})
-      const facing = Math.abs(this.yawDiffTo(aim)) < 0.55
-      const d = this.bot.entity.position.distanceTo(e.position)
-      if (e.name === 'creeper' && d < 3.2) {
-        this.holdKey('ctrl', true); this.holdKey('s', true); this.holdKey('w', false)
-        await sleep(450)
-        this.holdKey('s', false); this.holdKey('ctrl', false)
-        continue
-      }
-      this.holdKey('w', facing && d > 3)
-      this.holdKey('s', facing && d < 1.5)
-      if (facing && d <= 3.4) await this.attackVisible(e)
-      await sleep(450)
+  // Self-defence while gathering: hand over to the standing
+  // defence loop (face/chase/left-click, players never targeted)
+  // and wait for it, instead of a separate 5m-only fighter.
+  async defendSelf (gen, maxMs = 30000) {
+    const threat = this.findDefenseThreat() ||
+      this.nearestEntity(null, { hostileOnly: true, maxDistance: 7 })
+    if (!threat && !this.combat) return false
+    if (!this.combat) this.maybeAutoDefend()
+    if (!this.combat && threat?.entity) {
+      this.startCombat(null, 0, { targetId: threat.entity.id, auto: true })
+      this.defenseBusy = true
     }
-    this.clearControls()
+    const deadline = Date.now() + maxMs
+    let fought = Boolean(this.combat)
+    while (this.combat && Date.now() < deadline && this.spawned) {
+      fought = true
+      await sleep(400)
+    }
     return fought
   }
 
@@ -2776,12 +3024,25 @@ class JavaBot {
     if (!recipes.length) return null
     const scored = recipes.map(recipe => {
       let missing = 0
+      let penalty = 0
       for (const d of recipe.delta || []) {
-        if (d.count < 0) missing += Math.max(0, -d.count - this.countById(d.id))
+        if (d.count < 0) {
+          missing += Math.max(0, -d.count - this.countById(d.id))
+          // Stone tools/furnace have cobblestone, cobbled deepslate
+          // and blackstone variants. Surface stone gathering yields
+          // ordinary cobblestone, so never pick a deepslate variant
+          // on a tie (that made stone_pickaxe fail with
+          // "cobbled_deepslate 0/3" after mining normal stone).
+          const n = this.itemNameById(d.id)
+          if (n === 'cobbled_deepslate') penalty += 40
+          else if (n === 'blackstone') penalty += 30
+          else if (/_planks$/.test(n) && this.countById(d.id) === 0 &&
+              this.countItem(/_planks$/) > 0) penalty += 5
+        }
       }
       // Prefer recipes using materials already in hand (e.g. jungle planks).
-      return { recipe, missing }
-    }).sort((a, b) => a.missing - b.missing)
+      return { recipe, missing, penalty }
+    }).sort((a, b) => (a.missing - b.missing) || (a.penalty - b.penalty))
     return scored[0].recipe
   }
 
@@ -3215,6 +3476,13 @@ class JavaBot {
         const inWater = feet?.name === 'water' || head?.name === 'water'
         const inLava = feet?.name === 'lava' || head?.name === 'lava'
         this.inWater = Boolean(inWater)
+        if (bot.health != null) {
+          if (this.lastHealth != null && bot.health < this.lastHealth - 0.01) {
+            this.lastDamageAt = Date.now()
+          }
+          this.lastHealth = bot.health
+        }
+        this.updateEntityHistory()
         if (this.pillarBusy && !inLava) return
         if (inLava) {
           this.holdKey('space', true); this.holdKey('w', true)
@@ -3235,12 +3503,15 @@ class JavaBot {
           }
           return
         }
+        // Standing defence: a hostile attacking/closing on renren
+        // or the bot pre-empts follow and work.
+        if (!inWater && this.maybeAutoDefend()) return
         if (this.inWater === false && !this.follow && !this.combat) {
           // Just left water: release swim keys unless something else drives.
           // (follow/combat set their own controls each tick.)
         }
         // Auto-eat when very hungry and we have food.
-        if (!this.eating && bot.food != null && bot.food <= 6 && !this.windowOpen) {
+        if (!this.eating && !this.combat && bot.food != null && bot.food <= 6 && !this.windowOpen) {
           const food = bot.inventory.items().find(i => /bread|apple|beef|porkchop|chicken|carrot|potato|melon|berries|stew|cooked|mutton|rabbit|cod|salmon|cookie|pie|kelp/.test(i.name))
           if (food) {
             this.eating = true
@@ -3442,6 +3713,9 @@ class JavaBot {
 
   // New instruction cancels whatever long action was running.
   cancelCurrent (why) {
+    if (/^(stop command|new command: (stop|flee|quit|sleep)|new chat instruction: .*(止まって|とまって|やめて))/.test(String(why || ''))) {
+      this.defenseSuppressedUntil = Date.now() + 12000
+    }
     this.actionGen++
     this.stopCombat('cancel: ' + why)
     this.clearControls()
@@ -3488,6 +3762,10 @@ class JavaBot {
     this.instructionRunner = true
     try {
       while (this.pendingInstruction) {
+        if (this.defenseBusy || this.combat) {
+          setTimeout(() => this.runInstructionQueue().catch(() => {}), 700)
+          break
+        }
         // Keep the job in pendingInstruction until a living body can
         // actually start it (death/respawn/rejoin/deploy gaps).
         if (!this.spawned || !this.bot?.entity || (this.bot.health != null && this.bot.health <= 0)) {
@@ -3581,7 +3859,7 @@ class JavaBot {
       this.cancelCurrent('new command: ' + line)
     }
     const gen = this.actionGen
-    const noFollow = /^(stop|follow stop|quit|sleep|guard on|combat start.*|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
+    const noFollow = /^(stop|follow stop|quit|sleep|guard on|defense on|combat start.*|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
     const done = (v) => {
       // A superseded task finishing late must not overwrite the new
       // instruction's state or restart follow over it.
@@ -3639,7 +3917,25 @@ class JavaBot {
     if (line === 'entities') return JSON.stringify(this.entityList())
     const entitiesFilter = line.match(/^entities (\S+)$/)
     if (entitiesFilter) return JSON.stringify(this.entityList(entitiesFilter[1]))
-    if (line === 'combat stop') { this.stopCombat('command'); this.clearControls(); return 'combat stopped' }
+    if (line === 'combat stop') {
+      this.defenseSuppressedUntil = Date.now() + 15000
+      this.stopCombat('command'); this.clearControls(); return 'combat stopped'
+    }
+    if (line === 'defense on') {
+      this.defenseEnabled = true
+      this.defenseSuppressedUntil = 0
+      const started = this.maybeAutoDefend()
+      return started ? 'defense on: engaging threat now' : 'defense on: will defeat hostiles attacking renren or the bot'
+    }
+    if (line === 'defense off') {
+      this.defenseEnabled = false
+      if (this.combat?.auto) this.stopCombat('command')
+      return 'defense off'
+    }
+    if (line === 'defense status') {
+      const t = this.findDefenseThreat()
+      return `defense=${this.defenseEnabled} busy=${this.defenseBusy} threat=${t ? t.name : 'none'}`
+    }
     const combatStart = line.match(/^combat start(?: (\S+))?(?: ([0-9.]+))?$/)
     if (combatStart) return this.startCombat(combatStart[1] || null, Number(combatStart[2] || 0))
     const flee = line.match(/^flee(?: ([0-9.]+))?$/)
@@ -3800,7 +4096,15 @@ class JavaBot {
       follow: this.follow,
       windowOpen: this.windowOpen,
       heldItem: bot?.heldItem ? bot.heldItem.name : null,
-      combat: this.combat ? { filter: this.combat.filter, attacks: this.combat.attacks } : null,
+      combat: this.combat ? {
+        filter: this.combat.filter, attacks: this.combat.attacks,
+        target: this.combat.targetName || null, auto: Boolean(this.combat.auto)
+      } : null,
+      defense: {
+        enabled: this.defenseEnabled, busy: this.defenseBusy,
+        returning: Boolean(this.defenseReturning),
+        suppressed: Date.now() < (this.defenseSuppressedUntil || 0)
+      },
       lastCombatResult: this.lastCombatResult,
       entities: entities.slice(0, 20),
       nearbyItems: this.nearbyItems(20, entities),
@@ -4032,6 +4336,10 @@ function parseChatInstruction (raw) {
   if (has('こっち向いて', 'こっちむいて', 'こっち見て', 'こっちみて', '俺見て', 'おれみて')) return { command: 'look player', ack: 'こっち向いたよ！' }
   if (has('木掘って', '木を掘って', '木ほって', '木をほって', '伐採') || /き[0-9]+こほって/.test(n)) return { command: `chop ${num || 3}`, ack: '木を掘るね！', report: true }
   if (has('石掘って', '石を掘って', '石ほって', '石をほって', '採掘') || /いし[0-9]+こほって/.test(n)) return { command: `mine stone ${num || 3}`, ack: '石を掘るね！', report: true }
+  if (has('襲うもの', 'おそうもの', '襲われたら', 'おそわれたら', '守って', 'まもって') &&
+      has('倒して', 'たおして', '守って', 'まもって')) {
+    return { command: 'defense on', ack: '了解！襲ってくる敵は倒して守るね！', report: true }
+  }
   if (has('倒して', 'たおして', 'モンスター', '戦って', 'たたかって', '攻撃')) return { command: 'combat start', ack: '倒しに行くね！', report: true }
   if (has('作業台作って', '作業台つくって')) return { command: 'craft crafting_table', ack: '作業台作るね！', report: true }
   if (has('作業台置いて', '作業台おいて')) return { command: 'placeitem crafting_table', ack: '作業台置くね！', report: true }
@@ -4072,5 +4380,6 @@ module.exports = {
   JavaBot, probeJava, parseChatInstruction, normalizeJapanese, describeInstructionResult, ORES,
   scoutDirection, clusterSurfaceLava, evaluateVillageEvidence, findWalkPath,
   lookTurnPlan, easeOutCubic, droppedItemInfo,
-  pillarItemRank, choosePillarItem, shouldPillar
+  pillarItemRank, choosePillarItem, shouldPillar,
+  defenseThreatScore, selectDefenseThreat, isHostile
 }
