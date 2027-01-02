@@ -13,7 +13,7 @@
 //   entities [filter] | combat start [filter] [lowHealth] | combat stop |
 //   flee [sec] | dragon | dig | place | chop [n]/tree [n] |
 //   mine [stone] [n] | mine iron [n] (cave/exposed iron ore hunt) |
-//   status | quit
+//   scout village-lava [minutes] [radius] | scout scan | status | quit
 // Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
 // Combat/attack only target hostile mobs (never players, unless attack
 // is explicitly given "player" or a username).
@@ -54,6 +54,109 @@ const ORES = {
   lapis: { key: 'lapis', label: 'ラピスラズリ', blocks: ['lapis_ore', 'deepslate_lapis_ore'], dropRe: /^lapis_lazuli$/, minRank: 2, defaultCount: 16 },
   diamond: { key: 'diamond', label: 'ダイヤ', blocks: ['diamond_ore', 'deepslate_diamond_ore'], dropRe: /^diamond$/, minRank: 3, defaultCount: 3 },
   emerald: { key: 'emerald', label: 'エメラルド', blocks: ['emerald_ore', 'deepslate_emerald_ore'], dropRe: /^emerald$/, minRank: 3, defaultCount: 2 }
+}
+
+// --- Scout evidence helpers -------------------------------------------
+// Loaded-chunk data may be scanned, but movement/actions still use the
+// virtual key/mouse model. A village needs several independent kinds of
+// evidence; a lava lake needs a broad surface cluster, not one block or
+// an underground pool.
+function scoutDirection (from, to) {
+  const dx = to.x - from.x
+  const dz = to.z - from.z
+  const distance = Math.hypot(dx, dz)
+  if (distance < 1) return { label: 'すぐ近く', distance: Math.round(distance) }
+  const dirs = ['北', '北東', '東', '南東', '南', '南西', '西', '北西']
+  // Minecraft: north=-Z, east=+X.
+  const idx = Math.round(Math.atan2(dx, -dz) / (Math.PI / 4) + 8) % 8
+  return { label: dirs[idx], distance: Math.round(distance) }
+}
+
+function clusterSurfaceLava (positions) {
+  const key = p => `${p.x},${p.y},${p.z}`
+  const remaining = new Map((positions || []).map(p => [key(p), p]))
+  const clusters = []
+  while (remaining.size) {
+    const first = remaining.values().next().value
+    remaining.delete(key(first))
+    const queue = [first]
+    const cluster = []
+    while (queue.length) {
+      const p = queue.pop()
+      cluster.push(p)
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        if (!dx && !dz) continue
+        for (let dy = -1; dy <= 1; dy++) {
+          const q = remaining.get(`${p.x + dx},${p.y + dy},${p.z + dz}`)
+          if (q) { remaining.delete(key(q)); queue.push(q) }
+        }
+      }
+    }
+    const xs = cluster.map(p => p.x); const ys = cluster.map(p => p.y); const zs = cluster.map(p => p.z)
+    const width = Math.max(...xs) - Math.min(...xs) + 1
+    const depth = Math.max(...zs) - Math.min(...zs) + 1
+    clusters.push({
+      positions: cluster,
+      count: cluster.length,
+      width,
+      depth,
+      center: {
+        x: Math.round(xs.reduce((a, b) => a + b, 0) / cluster.length),
+        y: Math.round(ys.reduce((a, b) => a + b, 0) / cluster.length),
+        z: Math.round(zs.reduce((a, b) => a + b, 0) / cluster.length)
+      }
+    })
+  }
+  return clusters.sort((a, b) => b.count - a.count)
+}
+
+function evaluateVillageEvidence (evidence = {}) {
+  const groups = {
+    villagers: evidence.villagers || [],
+    ironGolems: evidence.ironGolems || [],
+    bells: evidence.bells || [],
+    workstations: evidence.workstations || [],
+    beds: evidence.beds || [],
+    farms: evidence.farms || [],
+    hay: evidence.hay || [],
+    houses: evidence.houses || []
+  }
+  const candidates = [
+    ...groups.villagers, ...groups.bells, ...groups.workstations,
+    ...groups.farms, ...groups.beds, ...groups.ironGolems
+  ]
+  let best = null
+  for (const center of candidates) {
+    const near = {}
+    for (const [name, list] of Object.entries(groups)) {
+      near[name] = list.filter(p => Math.hypot(p.x - center.x, p.z - center.z) <= 40 &&
+        Math.abs(p.y - center.y) <= 24)
+    }
+    const categories = ['bells', 'workstations', 'beds', 'farms', 'hay', 'houses']
+      .filter(name => near[name].length > 0)
+    const score = near.villagers.length * 5 + near.ironGolems.length * 3 +
+      near.bells.length * 6 + categories.length * 2 +
+      Math.min(6, near.workstations.length) + Math.min(6, near.farms.length / 4)
+    const isVillage =
+      (near.villagers.length >= 2 && categories.length >= 1) ||
+      (near.villagers.length >= 1 && (near.bells.length >= 1 || categories.length >= 2)) ||
+      (near.bells.length >= 1 && categories.length >= 3) ||
+      (categories.length >= 4 && near.workstations.length >= 1 &&
+        near.farms.length >= 1 && (near.beds.length >= 1 || near.houses.length >= 2))
+    if (!best || score > best.score) best = { center, near, categories, score, isVillage }
+  }
+  if (!best || !best.isVillage) return null
+  const representative = best.near.bells[0] || best.near.villagers[0] || best.center
+  return {
+    center: {
+      x: Math.round(representative.x),
+      y: Math.round(representative.y),
+      z: Math.round(representative.z)
+    },
+    counts: Object.fromEntries(Object.entries(best.near).map(([k, v]) => [k, v.length])),
+    categories: best.categories,
+    score: Math.round(best.score * 10) / 10
+  }
 }
 
 class JavaBot {
@@ -97,6 +200,7 @@ class JavaBot {
     this._chatQueue = null
     this.focusDepth = 0 // >0 while aiming/acting: follow must not look at user
     this.combatBusy = false
+    this.scout = null // live village/lava-lake exploration state for /status
   }
 
   note (msg) {
@@ -1640,6 +1744,376 @@ class JavaBot {
     return this.doGatherOre(cfg, count)
   }
 
+  // Scan loaded chunks/entities for a village or a surface lava lake.
+  // This only reads data the server already sent; it never moves the bot.
+  scanScoutArea (anchor) {
+    const bot = this.bot
+    if (!this.spawned || !bot?.entity) return null
+    const me = bot.entity.position
+    const entities = Object.values(bot.entities || {}).filter(e => e && e !== bot.entity && e.position)
+    const entityPositions = name => entities
+      .filter(e => e.name === name)
+      .map(e => ({ x: e.position.x, y: e.position.y, z: e.position.z, name: e.name }))
+    const workstationNames = new Set([
+      'composter', 'lectern', 'cartography_table', 'fletching_table',
+      'smithing_table', 'grindstone', 'stonecutter', 'blast_furnace',
+      'smoker', 'brewing_stand', 'cauldron', 'loom', 'barrel'
+    ])
+    const farmNames = new Set([
+      'farmland', 'wheat', 'carrots', 'potatoes', 'beetroots',
+      'pumpkin_stem', 'melon_stem', 'attached_pumpkin_stem', 'attached_melon_stem'
+    ])
+    const houseNames = new Set([
+      'cobblestone', 'mossy_cobblestone', 'glass_pane', 'torch', 'wall_torch',
+      'oak_fence', 'spruce_fence', 'acacia_fence', 'birch_fence',
+      'dark_oak_fence', 'jungle_fence', 'mangrove_fence', 'cherry_fence'
+    ])
+    const wanted = name =>
+      name === 'bell' || name === 'hay_block' || workstationNames.has(name) ||
+      farmNames.has(name) || houseNames.has(name) || name.endsWith('_bed') ||
+      name.endsWith('_door') || name.endsWith('_trapdoor')
+    const ids = []
+    for (const [name, block] of Object.entries(bot.registry?.blocksByName || {})) {
+      if (wanted(name)) ids.push(block.id)
+    }
+    const evidence = {
+      villagers: entityPositions('villager'),
+      ironGolems: entityPositions('iron_golem'),
+      bells: [], workstations: [], beds: [], farms: [], hay: [], houses: []
+    }
+    const foundBlocks = ids.length
+      ? (bot.findBlocks({ matching: [...new Set(ids)], maxDistance: 64, count: 1000 }) || [])
+      : []
+    for (const p of foundBlocks) {
+      const block = bot.blockAt(p)
+      if (!block) continue
+      const item = { x: p.x, y: p.y, z: p.z, name: block.name }
+      if (block.name === 'bell') evidence.bells.push(item)
+      else if (workstationNames.has(block.name)) evidence.workstations.push(item)
+      else if (block.name.endsWith('_bed')) evidence.beds.push(item)
+      else if (farmNames.has(block.name)) evidence.farms.push(item)
+      else if (block.name === 'hay_block') evidence.hay.push(item)
+      else if (houseNames.has(block.name) || block.name.endsWith('_door') ||
+        block.name.endsWith('_trapdoor')) evidence.houses.push(item)
+    }
+    const village = evaluateVillageEvidence(evidence)
+
+    const lavaId = bot.registry?.blocksByName?.lava?.id
+    const lavaPositions = lavaId == null ? []
+      : (bot.findBlocks({ matching: lavaId, maxDistance: 80, count: 1000 }) || [])
+    const surfaceLava = []
+    for (const p of lavaPositions) {
+      const block = bot.blockAt(p)
+      const above = bot.blockAt(p.offset(0, 1, 0))
+      if (!block || block.name !== 'lava' || !above) continue
+      if (!['air', 'cave_air'].includes(above.name)) continue
+      const skyLight = block.skyLight ?? above.skyLight
+      // A surface lake is open to the sky. The y floor also rejects
+      // ordinary cave pools when sky-light data is unavailable.
+      if (p.y < 52) continue
+      if (skyLight != null && skyLight < 8) continue
+      surfaceLava.push({ x: p.x, y: p.y, z: p.z })
+    }
+    const lavaCluster = clusterSurfaceLava(surfaceLava)
+      .find(c => c.count >= 8 && c.width >= 3 && c.depth >= 3) || null
+    const base = anchor || me
+    const describe = (kind, center, evidenceText, extra = {}) => {
+      const dir = scoutDirection(base, center)
+      return {
+        found: true,
+        kind,
+        center,
+        directionFromAnchor: dir.label,
+        distanceFromAnchor: dir.distance,
+        evidence: evidenceText,
+        botPosition: roundPos(me),
+        ...extra
+      }
+    }
+    if (village) {
+      const c = village.counts
+      return describe('village', village.center,
+        `村人${c.villagers}人、アイアンゴーレム${c.ironGolems}体、ベル${c.bells}個、` +
+        `職業ブロック${c.workstations}個、ベッド${c.beds}個、畑・作物${c.farms}個、` +
+        `干草${c.hay}個、家らしいブロック${c.houses}個`,
+        { counts: c, categories: village.categories })
+    }
+    if (lavaCluster) {
+      return describe('lava_lake', lavaCluster.center,
+        `地表で空に開いた溶岩がつながって${lavaCluster.count}ブロック、` +
+        `広さ約${lavaCluster.width}×${lavaCluster.depth}ブロック`,
+        { lavaBlocks: lavaCluster.count, width: lavaCluster.width, depth: lavaCluster.depth })
+    }
+    return {
+      found: false,
+      botPosition: roundPos(me),
+      nearbyEvidence: {
+        villagers: evidence.villagers.length,
+        ironGolems: evidence.ironGolems.length,
+        bells: evidence.bells.length,
+        workstations: evidence.workstations.length,
+        beds: evidence.beds.length,
+        farms: evidence.farms.length,
+        hay: evidence.hay.length,
+        houses: evidence.houses.length,
+        surfaceLavaBlocks: surfaceLava.length,
+        largestSurfaceLavaCluster: clusterSurfaceLava(surfaceLava)[0]?.count || 0
+      }
+    }
+  }
+
+  scoutHazardAhead () {
+    try {
+      const bot = this.bot
+      const yaw = bot.entity.yaw
+      const fx = -Math.sin(yaw); const fz = -Math.cos(yaw)
+      const me = bot.entity.position
+      for (const dist of [1.1, 2.1]) {
+        const base = me.offset(fx * dist, 0, fz * dist).floored()
+        for (const dy of [1, 0, -1, -2]) {
+          const block = bot.blockAt(base.offset(0, dy, 0))
+          if (!block) continue
+          if (['lava', 'fire', 'soul_fire', 'magma_block', 'cactus',
+            'sweet_berry_bush', 'powder_snow'].includes(block.name)) return block.name
+          if (block.name === 'water' && dy >= -1) return 'water'
+        }
+      }
+    } catch {}
+    return null
+  }
+
+  // Walk one scout leg with WASD/Space/Ctrl only, scanning as new chunks
+  // load. Returns {status:'arrived'|'found'|'stuck'|'low-health'|...}.
+  async scoutWalkTo (goal, ctx) {
+    const bot = this.bot
+    const segmentDeadline = Math.min(ctx.deadline, Date.now() + 50000)
+    let lastScanAt = 0
+    let bestFlat = Infinity
+    let lastProgressAt = Date.now()
+    let detourUntil = 0
+    let detourSide = 'left'
+    try {
+      while (this.spawned && ctx.gen === this.actionGen && Date.now() < segmentDeadline) {
+        const me = bot.entity.position
+        const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
+        if (flat < 3) return { status: 'arrived' }
+        if (flat < bestFlat - 2) { bestFlat = flat; lastProgressAt = Date.now() }
+        if (Date.now() - lastProgressAt > 16000) return { status: 'stuck' }
+        if (Math.hypot(me.x - ctx.anchor.x, me.z - ctx.anchor.z) > ctx.maxRadius + 20) {
+          return { status: 'radius' }
+        }
+        if (ctx.scan && Date.now() - lastScanAt >= 3000) {
+          lastScanAt = Date.now()
+          const hit = ctx.scan()
+          if (hit?.found) return { status: 'found', hit }
+        }
+        if (!ctx.retreat && bot.health != null && bot.health <= 8) {
+          return { status: 'low-health' }
+        }
+        const hostile = this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })
+        if (hostile) {
+          this.clearControls()
+          await this.defendSelf(ctx.gen, 12000)
+          if (ctx.gen !== this.actionGen) return { status: 'interrupted' }
+          if (!ctx.retreat && bot.health != null && bot.health <= 8) {
+            return { status: 'low-health' }
+          }
+          lastProgressAt = Date.now()
+          continue
+        }
+        const feet = bot.blockAt(me)
+        const head = bot.blockAt(me.offset(0, 1.4, 0))
+        if (feet?.name === 'water' || head?.name === 'water') {
+          const shore = this.findShore()
+          const swimGoal = shore || goal
+          await this.smoothLookAt({ x: swimGoal.x, y: me.y + 1.2, z: swimGoal.z })
+          this.holdKey('space', true)
+          this.holdKey('w', true)
+          this.holdKey('ctrl', false)
+          await sleep(200)
+          continue
+        }
+        await this.smoothLookAt({ x: goal.x, y: me.y + 1.6, z: goal.z })
+        this.checkStuck(true)
+        const hazard = this.scoutHazardAhead()
+        const cliff = bot.entity.onGround && this.cliffAhead()
+        if ((hazard || cliff) && Date.now() >= detourUntil) {
+          detourSide = detourSide === 'left' ? 'right' : 'left'
+          detourUntil = Date.now() + 1100
+          if (ctx.state) ctx.state.hazardDetours++
+        }
+        const detouring = Date.now() < detourUntil
+        this.applyDetour()
+        this.holdKey('a', detouring && detourSide === 'left')
+        this.holdKey('d', detouring && detourSide === 'right')
+        this.holdKey('w', !detouring)
+        this.holdKey('ctrl', !detouring && flat > 10 && bot.entity.onGround)
+        const front = bot.blockAtCursor(1.2)
+        if (bot.entity.onGround && (front || detouring || flat > 10)) this.doJump()
+        await sleep(150)
+      }
+      if (ctx.gen !== this.actionGen) return { status: 'interrupted' }
+      if (!this.spawned) return { status: 'disconnected' }
+      return { status: Date.now() >= ctx.deadline ? 'deadline' : 'stuck' }
+    } finally {
+      this.clearControls()
+      this.detour = null
+    }
+  }
+
+  async doScoutVillageLava (minutes = 9, maxRadius = 288) {
+    const bot = this.bot
+    const gen = this.actionGen
+    const limitMinutes = Math.max(1, Math.min(10, Number(minutes) || 9))
+    const radius = Math.max(64, Math.min(320, Number(maxRadius) || 288))
+    const anchor = bot.entity.position.clone()
+    const startedAt = Date.now()
+    const deadline = startedAt + limitMinutes * 60 * 1000
+    const state = {
+      active: true,
+      startedAt,
+      deadline,
+      anchor: roundPos(anchor),
+      maxRadius: radius,
+      position: roundPos(anchor),
+      health: bot.health,
+      scans: 0,
+      waypoints: 0,
+      hazardDetours: 0,
+      furthestFromAnchor: 0,
+      bounds: { minX: anchor.x, maxX: anchor.x, minZ: anchor.z, maxZ: anchor.z },
+      headings: [],
+      userSeen: false,
+      lastScan: null,
+      result: null
+    }
+    this.scout = state
+    if (this.follow) this.stopFollow()
+    this.wantFollow = true // handleCommand resumes follow when done
+    const updateState = () => {
+      const me = bot.entity.position
+      state.position = roundPos(me)
+      state.health = bot.health
+      state.furthestFromAnchor = Math.max(state.furthestFromAnchor,
+        Math.round(Math.hypot(me.x - anchor.x, me.z - anchor.z)))
+      state.bounds.minX = Math.min(state.bounds.minX, Math.floor(me.x))
+      state.bounds.maxX = Math.max(state.bounds.maxX, Math.ceil(me.x))
+      state.bounds.minZ = Math.min(state.bounds.minZ, Math.floor(me.z))
+      state.bounds.maxZ = Math.max(state.bounds.maxZ, Math.ceil(me.z))
+      if (this.nearestEntity(null, { playersOnly: true })) state.userSeen = true
+    }
+    const scan = () => {
+      updateState()
+      state.scans++
+      const hit = this.scanScoutArea(anchor)
+      state.lastScan = hit
+      return hit
+    }
+    const finish = async (result) => {
+      updateState()
+      this.clearControls()
+      result.anchor = roundPos(anchor)
+      result.elapsedSeconds = Math.round((Date.now() - startedAt) / 1000)
+      result.explored = {
+        maxRadius: radius,
+        furthestFromAnchor: state.furthestFromAnchor,
+        bounds: state.bounds,
+        headings: state.headings,
+        waypoints: state.waypoints,
+        scans: state.scans,
+        hazardDetours: state.hazardDetours
+      }
+      result.botPosition = roundPos(bot.entity.position)
+      result.health = bot.health
+      result.userSeen = state.userSeen
+      state.active = false
+      state.result = result
+      const label = result.kind === 'village' ? '村'
+        : result.kind === 'lava_lake' ? '溶岩湖' : null
+      const summary = result.found
+        ? `${label}を見つけました。座標 x=${result.center.x}, y=${result.center.y}, z=${result.center.z}` +
+          `（開始地点から${result.directionFromAnchor}へ約${result.distanceFromAnchor}ブロック）。根拠: ${result.evidence}`
+        : `村も溶岩湖も見つかりませんでした。開始地点から最大約${state.furthestFromAnchor}ブロック、 ` +
+          `${state.headings.join('・') || '周辺'}を探索しました。現在地 x=${result.botPosition.x}, y=${result.botPosition.y}, z=${result.botPosition.z} です。`
+      return `${summary} JSON:${JSON.stringify(result)}`
+    }
+    try {
+      this.botChat('村か溶岩湖を探しに行きます。見つけたら座標をお知らせしますね。')
+      const initial = scan()
+      if (initial?.found) return await finish(initial)
+      // Expanding square spiral: E, N, W, S with growing legs. This
+      // covers new chunks in every direction without coordinate warps.
+      const dirs = [
+        { label: '東', x: 1, z: 0 }, { label: '北', x: 0, z: -1 },
+        { label: '西', x: -1, z: 0 }, { label: '南', x: 0, z: 1 }
+      ]
+      let cursor = { x: anchor.x, z: anchor.z }
+      let leg = 64
+      let dirIndex = 0
+      let lastProgressChatAt = Date.now()
+      while (this.spawned && gen === this.actionGen && Date.now() < deadline) {
+        const dir = dirs[dirIndex % dirs.length]
+        if (!state.headings.includes(dir.label)) state.headings.push(dir.label)
+        let remaining = leg
+        while (remaining > 0 && this.spawned && gen === this.actionGen && Date.now() < deadline) {
+          const step = Math.min(32, remaining)
+          let gx = cursor.x + dir.x * step
+          let gz = cursor.z + dir.z * step
+          const fromAnchor = Math.hypot(gx - anchor.x, gz - anchor.z)
+          if (fromAnchor > radius) {
+            const scale = radius / fromAnchor
+            gx = anchor.x + (gx - anchor.x) * scale
+            gz = anchor.z + (gz - anchor.z) * scale
+          }
+          const goal = { x: gx, y: bot.entity.position.y, z: gz }
+          state.waypoints++
+          const walked = await this.scoutWalkTo(goal, {
+            gen, deadline, anchor, maxRadius: radius, scan, state
+          })
+          updateState()
+          cursor = { x: bot.entity.position.x, z: bot.entity.position.z }
+          if (walked.status === 'found') return await finish(walked.hit)
+          if (walked.status === 'interrupted') {
+            return await finish({ found: false, reason: 'interrupted' })
+          }
+          if (walked.status === 'disconnected') {
+            return await finish({ found: false, reason: 'disconnected' })
+          }
+          if (walked.status === 'low-health') {
+            this.botChat('体力が減ったので、開始地点の方へ戻ります。')
+            await this.scoutWalkTo(
+              { x: anchor.x, y: anchor.y, z: anchor.z },
+              { gen, deadline: Math.min(deadline + 60000, Date.now() + 90000),
+                anchor, maxRadius: radius + 32, scan: null, state, retreat: true })
+            return await finish({ found: false, reason: 'low-health-retreat' })
+          }
+          if (walked.status === 'stuck' || walked.status === 'radius') break
+          remaining -= step
+          if (Date.now() - lastProgressChatAt >= 60000) {
+            lastProgressChatAt = Date.now()
+            this.botChat(`まだ探索中です。開始地点から約${state.furthestFromAnchor}ブロックまで来ました。`)
+          }
+        }
+        dirIndex++
+        if (dirIndex % 2 === 0) leg += 64
+        if (leg > radius * 2 + 128) break
+      }
+      const finalScan = scan()
+      if (finalScan?.found) return await finish(finalScan)
+      return await finish({
+        found: false,
+        reason: gen !== this.actionGen ? 'interrupted' : 'not-found-within-limit',
+        lastScan: finalScan?.nearbyEvidence || null
+      })
+    } catch (e) {
+      return await finish({ found: false, reason: `error: ${e.message}` })
+    } finally {
+      this.clearControls()
+      if (state.active) state.active = false
+    }
+  }
+
+
   async doGoto (x, y, z, tolerance = 1.2) {
     // Simple straight-line walk (no pathfinding yet): face the point and
     // walk until close or timeout. Terrain-aware pathing is a later step.
@@ -2488,6 +2962,11 @@ class JavaBot {
     if (line === 'place') return this.doPlace()
     const goto = line.match(/^goto (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)$/)
     if (goto) return this.doGoto(Number(goto[1]), Number(goto[2]), Number(goto[3]))
+    if (line === 'scout scan') return JSON.stringify(this.scanScoutArea(this.bot.entity.position))
+    const scout = line.match(/^scout (?:village-lava|village|lava)(?: ([0-9.]+))?(?: ([0-9.]+))?$/)
+    if (scout) return this.doScoutVillageLava(
+      scout[1] ? Number(scout[1]) : 9,
+      scout[2] ? Number(scout[2]) : 288)
     if (line === 'inventory') return JSON.stringify(this.inventoryList())
     const equip = line.match(/^equip (\S+)$/)
     if (equip) return this.doEquip(equip[1])
@@ -2528,7 +3007,7 @@ class JavaBot {
     if (line === 'click middle' || line === 'middleclick') return this.middleClick()
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
-    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | mine iron/coal/... [n] | gather <resource> [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
+    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | mine iron/coal/... [n] | gather <resource> [n] | scout village-lava [minutes] [radius] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
   }
 
   // Direct perception from block/entity data (no image rendering):
@@ -2637,6 +3116,7 @@ class JavaBot {
       lastKnockback: this.lastKnockback,
       reconnects: this.reconnects,
       lastAction: this.lastAction,
+      scout: this.scout,
       summary: this.summary(),
       lastError: this.lastError,
       spawnedAt: this.spawnedAt,
@@ -2685,7 +3165,7 @@ function parseChatInstruction (raw) {
   const num = (t.match(/([0-9]+)\s*個/) || [])[1]
   const has = (...words) => words.some(w => t.includes(w))
   if (has('こんにちは', 'やっほー', 'おはよう', 'こんばんは')) return { reply: 'こんにちは！Museだよ✨' }
-  if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/洞窟行って鉄掘ってきて/石炭掘ってきて/木集めてきて/食料探してきて/倒して/止まって とか言ってね！' }
+  if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/洞窟行って鉄掘ってきて/村か溶岩湖探してきて/食料探してきて/倒して/止まって とか言ってね！' }
   if (has('何が見える', 'なにが見える', '見えるもの', '景色', 'けしき')) return { command: '__see__', ack: null }
   if (has('木を見て', '木みて', '木の方見て')) return { command: 'lookat log', ack: '木を見るね！', report: true }
   if (has('モンスター見て', 'モブ見て')) return { command: 'lookat mob', ack: 'モンスターを見るね！', report: true }
@@ -2698,6 +3178,15 @@ function parseChatInstruction (raw) {
   if (has('左向いて', 'ひだりむいて', '左見て', 'ひだりみて')) return { command: '__look_left__', ack: '左向いたよ！' }
   if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
   if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
+  // Village / lava-lake scouting (before gathering: it also says 探して).
+  if ((has('村', 'むら') || has('溶岩湖', 'ようがんこ', '溶岩', 'ようがん')) &&
+      has('探して', 'さがして', '見つけて', 'みつけて', '座標', 'ざひょう')) {
+    return {
+      command: 'scout village-lava',
+      ack: '村か溶岩湖を探しに行きます。見つけたら座標をお知らせしますね。',
+      report: true
+    }
+  }
   // Gathering errands (before follow/generic dig: 「鉄掘って来て」
   // contains 来て and 掘って, but it is an errand, not follow/dig).
   const gatherVerb = has('掘って', 'ほって', '掘り', 'ほり', '採掘', '集めて', 'あつめて',
@@ -2770,4 +3259,7 @@ function round1 (n) { return Math.round(n * 10) / 10 }
 function roundPos (p) { return { x: round1(p.x), y: round1(p.y), z: round1(p.z) } }
 function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 
-module.exports = { JavaBot, probeJava, parseChatInstruction, ORES }
+module.exports = {
+  JavaBot, probeJava, parseChatInstruction, ORES,
+  scoutDirection, clusterSurfaceLava, evaluateVillageEvidence
+}
