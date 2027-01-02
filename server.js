@@ -27,7 +27,7 @@ const { BotCore } = require('./bot-core')
 const { AuthCacheStore } = require('./auth-cache')
 const { createFriendClient } = require('./friend')
 const { createSessionClient, patchXboxClient } = require('./sessions')
-const { createServerClient, probeServer, getJoinDiag } = require('./join-server')
+const { createServerClient, probeServer, udpPing, getJoinDiag } = require('./join-server')
 try {
   patchXboxClient(require('prismarine-xbox-services').XboxClient, log)
 } catch (e) {
@@ -580,6 +580,13 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return sendJson(res, 200, { ok: false, host, port, error: String(e && e.message || e) })
       }
+    }
+    if (req.method === 'POST' && path === '/udp-ping') {
+      const body = await readBody(req)
+      const host = String(body.host || '').trim()
+      const port = Number(body.port || 19132)
+      if (!/^[A-Za-z0-9.-]+$/.test(host)) return sendJson(res, 400, { ok: false, error: 'host required' })
+      return sendJson(res, 200, { ok: true, host, port, udpPing: await udpPing(host, port) })
     }
     if (req.method === 'POST' && path === '/disconnect') {
       return sendJson(res, 200, disconnect('http request'))

@@ -83,7 +83,7 @@ function installNetherNetPatch (log = console.log) {
     }
     // Default 5s inactivity budget after the answer is tight for
     // ICE+DTLS on Render free CPU; real clients get ~20s.
-    this.inactivityTimeoutMs = 20000
+    this.inactivityTimeoutMs = 60000
     this.signalHandler = async (signal) => {
       if (signal.type !== SignalType.ConnectRequest) return
       const url = `http://${host}:${port}/v1/join/${self.networkId.toString()}`
@@ -103,14 +103,16 @@ function installNetherNetPatch (log = console.log) {
             })
           }
           rtc.addEventListener?.('icecandidateerror', (e) => noteDiag(`icecandidateerror ${e && (e.errorText || e.message || '')}`))
-          setTimeout(async () => {
-            try {
-              const stats = await rtc.getStats()
-              const rows = []
-              stats.forEach(r => { if (/candidate-pair|local-candidate|remote-candidate|transport/.test(r.type)) rows.push(`${r.type} ${r.state || ''} ${r.nominated ?? ''} req=${r.requestsSent ?? ''} resp=${r.responsesReceived ?? ''} ${r.ip || r.address || ''}:${r.port || ''} ${r.candidateType || ''}`) })
-              noteDiag('stats: ' + rows.join(' | '))
-            } catch (e) { noteDiag('stats failed ' + (e && e.message)) }
-          }, 12000)
+          for (const delay of [10000, 25000, 45000]) {
+            setTimeout(async () => {
+              try {
+                const stats = await rtc.getStats()
+                const rows = []
+                stats.forEach(r => { if (/candidate-pair|local-candidate|remote-candidate|transport/.test(r.type)) rows.push(`${r.type} ${r.state || ''} ${r.nominated ?? ''} req=${r.requestsSent ?? ''} resp=${r.responsesReceived ?? ''} ${r.ip || r.address || ''}:${r.port || ''} ${r.candidateType || ''}`) })
+                noteDiag(`stats@${delay / 1000}s: ` + rows.join(' | '))
+              } catch (e) { noteDiag('stats failed ' + (e && e.message)) }
+            }, delay)
+          }
         }
         if (rtc && rtc.iceGatheringState !== 'complete') {
           await Promise.race([
@@ -200,4 +202,28 @@ function createServerClient (bedrock, opts) {
   return bedrock.createClient(clientOpts)
 }
 
-module.exports = { makeSelfSignedIdentity, uuidV3, installNetherNetPatch, probeServer, createServerClient, getJoinDiag: () => diag }
+// Raw UDP reachability check: RakNet unconnected ping. Distinguishes
+// "UDP to host:port gets no reply at all" (NAT/firewall) from ICE-layer
+// failure when signalling succeeds but candidate-pair responses stay 0.
+function udpPing (host, port, timeoutMs = 5000) {
+  const dgram = require('dgram')
+  return new Promise(resolve => {
+    const sock = dgram.createSocket('udp4')
+    const magic = Buffer.from('00ffff00fefefefefdfdfdfd12345678', 'hex')
+    const buf = Buffer.alloc(33)
+    buf[0] = 0x01
+    buf.writeBigInt64BE(BigInt(Date.now()), 1)
+    magic.copy(buf, 9)
+    buf.writeBigInt64BE(123456789n, 25)
+    const done = result => { try { sock.close() } catch {} resolve(result) }
+    const timer = setTimeout(() => done({ ok: false, error: 'timeout' }), timeoutMs)
+    sock.on('message', (msg, rinfo) => {
+      clearTimeout(timer)
+      done({ ok: true, from: `${rinfo.address}:${rinfo.port}`, bytes: msg.length, firstByte: msg[0], text: msg.toString('utf8').slice(35, 200) })
+    })
+    sock.on('error', e => { clearTimeout(timer); done({ ok: false, error: String(e && e.message || e) }) })
+    sock.send(buf, port, host, e => { if (e) { clearTimeout(timer); done({ ok: false, error: String(e.message || e) }) } })
+  })
+}
+
+module.exports = { makeSelfSignedIdentity, uuidV3, installNetherNetPatch, probeServer, udpPing, createServerClient, getJoinDiag: () => diag }
