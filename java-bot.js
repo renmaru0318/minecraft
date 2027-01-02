@@ -1669,10 +1669,12 @@ class JavaBot {
           // Adapt to Render free CPU: slow frame -> lower resolution
           // and frame rate; cheap frame -> up to 20fps at 96x60 rays.
           const ms = this.vision.meta.renderMs
-          if (ms > 60) { if (width > 48) width -= 16; delay = 100 }
-          else if (ms > 30) delay = 80
-          else if (ms > 18) delay = 66
+          if (ms > 60 && width > 48) width -= 16
           else if (ms < 12 && width < 96) width += 16
+          // Target ~15fps period, but never spend more than half the
+          // time rendering (delay >= render time) to keep load low.
+          delay = Math.max(66 - ms, ms, 16)
+          if (ms > 60) delay = 100
         } catch (e) { log('[java] vision error', e.message); delay = 200 }
       }
       this.visionTimer = setTimeout(tick, delay)
