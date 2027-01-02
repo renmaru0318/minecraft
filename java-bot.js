@@ -339,6 +339,7 @@ class JavaBot {
     this.scout = null // live village/lava-lake exploration state for /status
     this.followGen = 0
     this.followLoopRunning = false
+    this.followMoving = false // hysteresis: start >3.2, stop <2.4
     this.lastJumpAt = 0
     this.lookGen = 0 // newest look animation wins; older ones stop
     this.lastLookAt = 0
@@ -992,42 +993,52 @@ class JavaBot {
       tick++
       const t = this.nearestEntity(null, { playersOnly: true })
       if (!t) {
+        this.followMoving = false
         this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
         return
       }
-      // Look smoothly, and only every other tick, to avoid jitter.
-      if (tick % 6 === 0) { try { await this.lookAtEntity(t.entity) } catch {} } // ~1.2s, deadband inside
       const d = t.distance
-      // Do not walk over items we just dropped for renren.
-      const dropNear = (this.recentDrops || []).some(q => Date.now() - q.at < 120000 &&
-        Math.hypot(q.x - this.bot.entity.position.x, q.z - this.bot.entity.position.z) < 1.6)
-      if (dropNear && d <= 3.2) {
+      // Hysteresis deadband: once close, stay still until renren is
+      // clearly farther away. This stops fine back-and-forth pacing.
+      if (this.followMoving && d < 2.4) this.followMoving = false
+      if (!this.followMoving && d > 3.2) this.followMoving = true
+      // Look only while actually following movement, about every 2s;
+      // smoothLookAt also has an angle deadband.
+      if (this.followMoving && tick % 10 === 0) {
+        try { await this.lookAtEntity(t.entity) } catch {}
+      }
+      // Do not walk over dropped items while merely following.
+      const itemNear = Object.values(this.bot.entities || {}).some(e => e && e.name === 'item' && e.position &&
+        this.bot.entity.position.distanceTo(e.position) < 1.5)
+      if (itemNear && d <= 3.4) {
+        this.followMoving = false
         this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
         return
       }
-      this.checkStuck(d > 2.2)
+      if (!this.followMoving) {
+        this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
+        this.holdKey('a', false); this.holdKey('d', false)
+        return
+      }
+      this.checkStuck(true)
       this.applyDetour()
-      const cliff = d > 2.2 && this.bot.entity.onGround && this.cliffAhead()
+      const cliff = this.bot.entity.onGround && this.cliffAhead()
       if (cliff && !this.detour) {
-        // Dangerous drop ahead: strafe to find a safe way down/around.
         this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
       }
-      this.holdKey('w', d > 2.2 && !cliff)
-      // Jump-dash (sprint + jump) is faster: use it when not too close,
-      // ease off near the user so we don't overshoot / bump into them.
-      const dash = d > 4
+      this.holdKey('w', !cliff)
+      const dash = d > 7
       this.holdKey('ctrl', dash)
-      if (d > 2.2 && this.bot.entity.onGround) {
-        // Hop while moving (also clears 1-block steps); near the user
-        // only hop for an actual block in front.
+      if (this.bot.entity.onGround) {
         const front = this.bot.blockAtCursor(1.2)
-        if (dash || front) this.doJump()
+        if (front) this.doJump()
       }
     }, 200)
     return 'follow started'
   }
 
   stopFollow () {
+    this.followMoving = false
     this.follow = false
     this.wantFollow = false
     if (this.followTimer) { clearInterval(this.followTimer); this.followTimer = null }
@@ -3207,6 +3218,11 @@ class JavaBot {
     // or ongoing states (combat/move/swim/flee/guard/sleep) that own
     // the keys until they finish -- combat resumes follow on ending.
     const line = String(raw || '').trim()
+    // One main task at a time: a new movement/work command cancels
+    // the old one before starting (chat acks/status do not).
+    if (!/^(status|entities.*|inventory|see|look around|chat .*|dragon.*)$/.test(line)) {
+      this.cancelCurrent('new command: ' + line)
+    }
     const gen = this.actionGen
     const noFollow = /^(stop|follow stop|quit|sleep|guard on|combat start.*|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
     const done = (v) => {
