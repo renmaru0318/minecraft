@@ -68,6 +68,10 @@ class JavaBot {
     this.lastKnockback = null
     this.eating = false
     this.lastAction = null
+    this.actionGen = 0 // bumped by each new instruction: latest wins
+    this._lastBotChat = null
+    this._lastBotChatAt = 0
+    this._chatQueue = null
   }
 
   note (msg) {
@@ -151,7 +155,7 @@ class JavaBot {
       this.spawnedAt = Date.now()
       log('[java] SPAWNED at', JSON.stringify(bot.entity?.position), 'version=', bot.version)
       this.startSafety()
-      if (first) setTimeout(() => { try { bot.chat('こんにちは！Museだよ✨') } catch {} }, 800)
+      if (first) setTimeout(() => this.botChat('こんにちは！Museだよ✨'), 800)
       if (this.wantFollow && !this.follow) setTimeout(() => { if (this.spawned) this.startFollow() }, 1200)
     })
     bot.on('chat', (from, message) => {
@@ -590,6 +594,7 @@ class JavaBot {
   }
 
   async doChop (count = 3) {
+    const gen = this.actionGen
     const bot = this.bot
     const want = Math.max(1, Math.min(64, Math.floor(count) || 3))
     const wasFollowing = this.follow
@@ -601,7 +606,7 @@ class JavaBot {
         if (name.endsWith('_log') || name.endsWith('_stem')) ids.push(b.id)
       }
       if (!ids.length) return 'log block types unknown'
-      while (dug < want && this.spawned) {
+      while (dug < want && this.spawned && gen === this.actionGen) {
         const found = bot.findBlock({ matching: ids, maxDistance: 32 })
         if (!found) break
         if (bot.entity.position.distanceTo(found.position) > 3.5) {
@@ -637,6 +642,7 @@ class JavaBot {
   // aside first if the stone is the block we stand on, and skip stone
   // with air/lava/water underneath), and never dig under the user.
   async doMine (count = 3) {
+    const gen = this.actionGen
     const bot = this.bot
     const want = Math.max(1, Math.min(64, Math.floor(count) || 3))
     const wasFollowing = this.follow
@@ -661,7 +667,7 @@ class JavaBot {
       if (!ids.length) return 'stone block types unknown'
       const badBelow = new Set(['air', 'cave_air', 'void_air', 'lava', 'water'])
       let attempts = 0
-      while (cobbleCount() - before < want && dug < want * 4 && attempts < 12 && this.spawned) {
+      while (cobbleCount() - before < want && dug < want * 4 && attempts < 12 && this.spawned && gen === this.actionGen) {
         attempts++
         const me = bot.entity.position
         const user = this.nearestEntity(null, { playersOnly: true })
@@ -756,10 +762,11 @@ class JavaBot {
     // walk until close or timeout. Terrain-aware pathing is a later step.
     const Vec3 = require('vec3')
     const goal = new Vec3(x, y, z)
+    const gen = this.actionGen
     const deadline = Date.now() + 60000
     this.setControl('forward', true)
     try {
-      while (Date.now() < deadline && this.spawned) {
+      while (Date.now() < deadline && this.spawned && gen === this.actionGen) {
         const me = this.bot.entity.position
         const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
         if (flat < tolerance) return `arrived near ${x},${y},${z}`
@@ -1365,8 +1372,9 @@ class JavaBot {
         for (let i = 0; i < len; i++) for (let y = 0; y < h; y++) cells.push(base.offset(rx * i, y, rz * i))
       }
       total = cells.length
+      const gen = this.actionGen
       for (const c of cells) {
-        if (!this.spawned) break
+        if (!this.spawned || gen !== this.actionGen) break
         const r = await this.placeBlockAt(itemName, c.x, c.y, c.z)
         log('[java] build:', r)
         if (String(r).startsWith('placed') || String(r).startsWith('already')) placed++
@@ -1405,6 +1413,39 @@ class JavaBot {
     return dug
   }
 
+  // Rate-limited Minecraft chat: never spam (spam got the user kicked).
+  // Same text within 10s is dropped; minimum 2.5s between messages;
+  // only the latest queued message is kept.
+  botChat (text) {
+    const t = String(text || '').slice(0, 100)
+    if (!t || !this.bot) return
+    const now = Date.now()
+    if (t === this._lastBotChat && now - this._lastBotChatAt < 10000) return
+    const wait = 2500 - (now - this._lastBotChatAt)
+    if (wait > 0) {
+      this._chatQueue = t
+      if (!this._chatTimer) {
+        this._chatTimer = setTimeout(() => {
+          this._chatTimer = null
+          const q = this._chatQueue; this._chatQueue = null
+          if (q) this.botChat(q)
+        }, wait)
+      }
+      return
+    }
+    this._lastBotChat = t; this._lastBotChatAt = now
+    try { this.bot.chat(t) } catch {}
+  }
+
+  // New instruction cancels whatever long action was running.
+  cancelCurrent (why) {
+    this.actionGen++
+    this.stopCombat('cancel: ' + why)
+    this.clearControls()
+    log('[java] cancelled current action:', why, 'gen', this.actionGen)
+    return this.actionGen
+  }
+
   // In-game chat instructions from renmaru0318: parse Japanese, act,
   // and reply briefly in Minecraft chat.
   async handleChatInstruction (from, message) {
@@ -1413,32 +1454,33 @@ class JavaBot {
     const parsed = parseChatInstruction(message)
     if (!parsed) return
     const now = Date.now()
-    if (this._lastChatInstr === message && now - (this._lastChatInstrAt || 0) < 1500) return
+    if (this._lastChatInstr === message && now - (this._lastChatInstrAt || 0) < 800) return
     this._lastChatInstr = message; this._lastChatInstrAt = now
     log('[java] chat instruction:', message, '->', parsed.command || parsed.reply)
+    if (parsed.command) this.cancelCurrent('new chat instruction: ' + message)
     if (parsed.reply) {
-      try { this.bot.chat(parsed.reply.slice(0, 100)) } catch {}
+      this.botChat(parsed.reply)
       return
     }
     if (parsed.command === '__summary__') {
-      try { this.bot.chat(this.summary().slice(0, 100)) } catch {}
+      this.botChat(this.summary())
       return
     }
     if (parsed.command === '__inventory__') {
       const inv = this.inventoryList().map(i => `${i.name}x${i.count}`).join(' ') || '何も持ってないよ'
-      try { this.bot.chat(inv.slice(0, 100)) } catch {}
+      this.botChat(inv)
       return
     }
     if (parsed.command === '__look_right__' || parsed.command === '__look_left__') {
       const dir = parsed.command === '__look_right__' ? -1 : 1
       try {
         await this.bot.look(this.bot.entity.yaw + dir * Math.PI / 2, this.bot.entity.pitch, false)
-        this.bot.chat(parsed.ack)
+        this.botChat(parsed.ack)
       } catch {}
       return
     }
     if (parsed.command === '__rejoin__') {
-      try { this.bot.chat('入り直すね！') } catch {}
+      this.botChat('入り直すね！')
       const target = this.target
       setTimeout(() => {
         this.disconnect('chat rejoin')
@@ -1446,11 +1488,11 @@ class JavaBot {
       }, 500)
       return
     }
-    try { this.bot.chat(parsed.ack || '了解！') } catch {}
+    this.botChat(parsed.ack || '了解！')
     const result = await this.handleCommand(parsed.command)
     log('[java] chat instruction result:', result)
     if (parsed.report) {
-      try { this.bot.chat(String(result).slice(0, 100)) } catch {}
+      this.botChat(String(result))
     }
   }
 
@@ -1499,6 +1541,7 @@ class JavaBot {
     const move = line.match(/^move (forward|back|left|right)(?: ([0-9.]+))?$/)
     if (move) return this.doMove(move[1], Number(move[2] || 1))
     if (line === 'stop') {
+      this.cancelCurrent('stop command')
       this.clearControls(); this.stopFollow(); this.stopCombat('stop')
       return 'stopped'
     }
