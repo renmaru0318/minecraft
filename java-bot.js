@@ -1646,6 +1646,10 @@ function parseChatInstruction (raw) {
   if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/木掘って/石掘って/倒して/止まって とか言ってね！' }
   if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: null }
   if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: null }
+  if (has('スニークやめて', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
+  if (has('上見て', 'うえみて', '上向いて', 'うえむいて')) return { command: 'look 0 -60', ack: '上見たよ！' }
+  if (has('下見て', 'したみて', '下向いて', 'したむいて')) return { command: 'look 0 60', ack: '下見たよ！' }
+  if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
   if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
   if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
   if (has('ついてきて', 'ついてこい', 'こっちきて', 'こっち来て', '来て')) return { command: 'follow start', ack: 'ついて行くね！' }
@@ -1664,7 +1668,6 @@ function parseChatInstruction (raw) {
   if (has('寝て', 'ねて')) return { command: 'sleep', ack: '寝るね！', report: true }
   if (has('ドア')) return { command: 'door', ack: 'ドア使うね！', report: true }
   if (has('しゃがんで', 'スニーク')) return { command: 'sneak on', ack: 'しゃがんだよ！' }
-  if (has('立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
   if (has('振って', 'ふって', 'パンチ')) return { command: 'swing', ack: 'えい！' }
   if (has('逃げて', 'にげて')) return { command: 'flee 3', ack: '逃げるね！' }
   return null
