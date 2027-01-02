@@ -1426,6 +1426,15 @@ class JavaBot {
       try { this.bot.chat(inv.slice(0, 100)) } catch {}
       return
     }
+    if (parsed.command === '__rejoin__') {
+      try { this.bot.chat('入り直すね！') } catch {}
+      const target = this.target
+      setTimeout(() => {
+        this.disconnect('chat rejoin')
+        setTimeout(() => { this.manualDisconnect = false; try { this.connect(target) } catch {} }, 3000)
+      }, 500)
+      return
+    }
     try { this.bot.chat(parsed.ack || '了解！') } catch {}
     const result = await this.handleCommand(parsed.command)
     log('[java] chat instruction result:', result)
@@ -1646,7 +1655,7 @@ function parseChatInstruction (raw) {
   if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/木掘って/石掘って/倒して/止まって とか言ってね！' }
   if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: null }
   if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: null }
-  if (has('スニークやめて', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
+  if (has('スニークやめて', 'スニークカイジョ', 'スニーク解除', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
   if (has('上見て', 'うえみて', '上向いて', 'うえむいて')) return { command: 'look 0 -60', ack: '上見たよ！' }
   if (has('下見て', 'したみて', '下向いて', 'したむいて')) return { command: 'look 0 60', ack: '下見たよ！' }
   if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
@@ -1670,6 +1679,7 @@ function parseChatInstruction (raw) {
   if (has('しゃがんで', 'スニーク')) return { command: 'sneak on', ack: 'しゃがんだよ！' }
   if (has('振って', 'ふって', 'パンチ')) return { command: 'swing', ack: 'えい！' }
   if (has('逃げて', 'にげて')) return { command: 'flee 3', ack: '逃げるね！' }
+  if (has('抜けて入って', 'ぬけてはいって', '入り直して', 'はいりなおして', '再接続')) return { command: '__rejoin__', ack: '入り直すね！' }
   return null
 }
 
