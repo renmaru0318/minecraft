@@ -43,6 +43,10 @@ const HOSTILE = new Set([
   'creaking', 'ender_dragon', 'wither'
 ])
 function isHostile (e) { return Boolean(e && e.type !== 'player' && HOSTILE.has(e.name)) }
+const PVP_USERNAME = '.renmaru0318'
+function isPvPTarget (e) {
+  return Boolean(e && e.type === 'player' && ['renmaru0318', PVP_USERNAME].includes(String(e.username || '')))
+}
 
 const RANGED_HOSTILE = new Set([
   'skeleton', 'stray', 'bogged', 'pillager', 'witch', 'blaze', 'ghast',
@@ -1031,8 +1035,10 @@ class JavaBot {
   }
 
   // Face the entity, confirm the cursor is on it, only then attack.
-  async attackVisible (e) {
-    if (!e?.position || e.type === 'player') return false // never attack players
+  async attackVisible (e, opts = {}) {
+    if (!e?.position) return false
+    // Players are never attacked except renren in explicit PvP mode.
+    if (e.type === 'player' && !(opts.pvp && isPvPTarget(e))) return false
     if (this.bot.entity.position.distanceTo(e.position) > 3.6) return false
     this.focusDepth++
     try {
@@ -1408,16 +1414,24 @@ class JavaBot {
   // when the cursor is on it. The chase is bounded around renren /
   // the starting anchor and by time, so distant unrelated mobs are
   // not hunted. Players are never targeted.
+  startPvP () {
+    const target = Object.values(this.bot.entities || {}).find(e => e?.position && isPvPTarget(e))
+    if (!target) return 'pvp target renren not found'
+    this.stopFollow()
+    this.defenseSuppressedUntil = Date.now() + 10 * 60 * 1000
+    return this.startCombat(null, 0, { pvp: true, targetId: target.id, manual: true })
+  }
+
   startCombat (filter, lowHealth, opts = {}) {
-    if (filter && filter.toLowerCase() === 'player') return 'combat never targets players'
+    if (filter && filter.toLowerCase() === 'player' && !opts.pvp) return 'combat never targets players outside explicit pvp'
     let first = null
     if (opts.targetId != null) {
       const e = Object.values(this.bot.entities || {})
-        .find(x => x && x.id === opts.targetId && x.position && isHostile(x))
+        .find(x => x && x.id === opts.targetId && x.position && (opts.pvp ? isPvPTarget(x) : isHostile(x)))
       if (e) first = { entity: e, distance: this.bot.entity.position.distanceTo(e.position) }
     }
-    if (!first) first = this.nearestEntity(filter, { hostileOnly: true, maxDistance: 18 })
-    if (!first) return `no hostile mob within 18m${filter ? ' matching ' + filter : ''}`
+    if (!first && !opts.pvp) first = this.nearestEntity(filter, { hostileOnly: true, maxDistance: 18 })
+    if (!first) return opts.pvp ? 'pvp target renren not found' : `no hostile mob within 18m${filter ? ' matching ' + filter : ''}`
     const wasDefense = Boolean(this.combat?.auto)
     this.stopCombat('restart', { keepDefense: true })
     const user = this.nearestEntity(null, { playersOnly: true })
@@ -1426,11 +1440,12 @@ class JavaBot {
       filter: filter || null,
       lowHealth: lowHealth || 0,
       startedAt: Date.now(),
-      deadline: Date.now() + (opts.auto ? 60000 : 90000),
+      deadline: Date.now() + (opts.pvp ? 10 * 60 * 1000 : opts.auto ? 60000 : 90000),
       attacks: 0,
       targetId: first.entity.id,
-      targetName: first.entity.name,
+      targetName: first.entity.username || first.entity.name,
       auto: Boolean(opts.auto),
+      pvp: Boolean(opts.pvp),
       manual: Boolean(opts.manual),
       anchor,
       lastSeenAt: Date.now(),
@@ -1463,10 +1478,18 @@ class JavaBot {
         // jumps/climbs away is still chased. Only when it is gone do
         // we look for the next genuine threat.
         let target = Object.values(this.bot.entities || {})
-          .find(e => e && e.id === combat.targetId && e.position && isHostile(e))
+          .find(e => e && e.id === combat.targetId && e.position && (combat.pvp ? isPvPTarget(e) : isHostile(e)))
+        if (!target && combat.pvp) {
+          target = Object.values(this.bot.entities || {}).find(e => e?.position && isPvPTarget(e)) || null
+          if (target) combat.targetId = target.id
+        }
         if (target) combat.lastSeenAt = Date.now()
         if (!target) {
-          const next = combat.auto
+          if (combat.pvp && Date.now() - combat.lastSeenAt < 15000) {
+            this.clearControls()
+            return
+          }
+          const next = combat.pvp ? null : combat.auto
             ? this.findDefenseThreat()
             : this.nearestEntity(combat.filter, { hostileOnly: true, maxDistance: 18 })
           const nextEntity = next?.entity || null
@@ -1477,7 +1500,7 @@ class JavaBot {
           }
           target = nextEntity
           combat.targetId = target.id
-          combat.targetName = target.name
+          combat.targetName = target.username || target.name
           combat.lastSeenAt = Date.now()
         }
         const me = this.bot.entity.position
@@ -1487,7 +1510,7 @@ class JavaBot {
         const userDist = userNow ? target.position.distanceTo(userNow.entity.position) : Infinity
         // Chase bound: far beyond the old 5m, but not across the map
         // or away from renren into unrelated territory.
-        if (distance > 28 || (anchorDist > 34 && userDist > 24)) {
+        if ((!combat.pvp && (distance > 28 || (anchorDist > 34 && userDist > 24))) || distance > 96) {
           this.lastCombatResult = `stopped chase at ${round1(distance)}m after ${combat.attacks} attacks`
           this.stopCombat('target too far')
           return
@@ -1528,11 +1551,11 @@ class JavaBot {
         if (!retreat && distance > 3 && facing && this.bot.entity.onGround && this.cursorBlock(1.2)) {
           this.doJump()
         }
-        const attackGap = creeper ? 700 : 550
+        const attackGap = creeper ? 700 : combat.pvp ? 600 : 550
         if (!retreat && distance <= 3.4 && facing &&
             Date.now() - combat.lastAttackAt >= attackGap) {
           combat.lastAttackAt = Date.now()
-          if (await this.attackVisible(target)) combat.attacks++
+          if (await this.attackVisible(target, { pvp: combat.pvp })) combat.attacks++
           if (creeper && this.combat === combat) {
             // Hit-and-run: back out of explosion range after a swing.
             this.holdKey('w', false); this.holdKey('s', true); this.holdKey('ctrl', true)
@@ -1542,7 +1565,7 @@ class JavaBot {
         log('[java] combat tick error', e.message)
       } finally { this.combatBusy = false }
     }, 200)
-    return `${opts.auto ? 'defending' : 'combat started'} vs ${first.entity.name} at ${round1(first.distance)}m`
+    return `${opts.pvp ? 'pvp started' : opts.auto ? 'defending' : 'combat started'} vs ${first.entity.username || first.entity.name} at ${round1(first.distance)}m`
   }
 
   stopCombat (why, opts = {}) {
@@ -1652,7 +1675,7 @@ class JavaBot {
   // and resumes afterwards. Never targets players.
   maybeAutoDefend () {
     if (!this.defenseEnabled || !this.spawned || !this.bot?.entity) return false
-    if (this.combat || (this.defenseBusy && !this.defenseReturning) || this.pillarBusy) return false
+    if (this.combat || this.combat?.pvp || (this.defenseBusy && !this.defenseReturning) || this.pillarBusy) return false
     if (Date.now() < (this.defenseSuppressedUntil || 0)) return false
     if (this.bot.health != null && this.bot.health <= 0) return false
     if (this.inWater || this.windowOpen) return false
@@ -3789,7 +3812,7 @@ class JavaBot {
           this.botChat(describeInstructionResult(job, result), true)
         }
         if (!superseded && !retryQueued && this.spawned && !this.pendingInstruction &&
-            !/^(stop|follow stop|quit|sleep)$/.test(job.command)) {
+            !/^(stop|follow stop|quit|sleep|pvp start|combat start.*)$/.test(job.command)) {
           this.startFollow()
         }
       }
@@ -3859,7 +3882,7 @@ class JavaBot {
       this.cancelCurrent('new command: ' + line)
     }
     const gen = this.actionGen
-    const noFollow = /^(stop|follow stop|quit|sleep|guard on|defense on|combat start.*|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
+    const noFollow = /^(stop|follow stop|quit|sleep|guard on|defense on|combat start.*|pvp start|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
     const done = (v) => {
       // A superseded task finishing late must not overwrite the new
       // instruction's state or restart follow over it.
@@ -3920,6 +3943,14 @@ class JavaBot {
     if (line === 'combat stop') {
       this.defenseSuppressedUntil = Date.now() + 15000
       this.stopCombat('command'); this.clearControls(); return 'combat stopped'
+    }
+    if (line === 'pvp start') return this.startPvP()
+    if (line === 'pvp stop') {
+      this.defenseSuppressedUntil = Date.now() + 15000
+      this.stopCombat('stop'); this.clearControls(); return 'pvp stopped'
+    }
+    if (line === 'pvp status') {
+      return this.combat?.pvp ? `pvp=on target=${this.combat.targetName} attacks=${this.combat.attacks}` : 'pvp=off'
     }
     if (line === 'defense on') {
       this.defenseEnabled = true
@@ -4098,7 +4129,7 @@ class JavaBot {
       heldItem: bot?.heldItem ? bot.heldItem.name : null,
       combat: this.combat ? {
         filter: this.combat.filter, attacks: this.combat.attacks,
-        target: this.combat.targetName || null, auto: Boolean(this.combat.auto)
+        target: this.combat.targetName || null, auto: Boolean(this.combat.auto), pvp: Boolean(this.combat.pvp)
       } : null,
       defense: {
         enabled: this.defenseEnabled, busy: this.defenseBusy,
@@ -4272,6 +4303,10 @@ function parseChatInstruction (raw) {
   if (has('右向いて', 'みぎむいて', '右見て', 'みぎみて')) return { command: '__look_right__', ack: '右向いたよ！' }
   if (has('左向いて', 'ひだりむいて', '左見て', 'ひだりみて')) return { command: '__look_left__', ack: '左向いたよ！' }
   if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
+  if (has('pvpやめて', 'pvp止めて', 'pvpとめて', 'なぐるのやめて', '殴るのやめて')) return { command: 'pvp stop', ack: 'PvP止めるね！' }
+  if (has('pvpしよ', 'pvpしよう', 'pvp開始', 'pvpかいし', 'なぐるの開始', '殴るの開始', 'なぐっておれのこと', '殴って俺のこと', 'おれのことなぐって', '俺のこと殴って', 'はやくなぐって', '早く殴って')) {
+    return { command: 'pvp start', ack: 'PvP開始！いくよ！⚔️', report: true }
+  }
   if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
   // Village / lava-lake scouting (before gathering: it also says 探して).
   if ((has('村', 'むら') || has('溶岩湖', 'ようがんこ', '溶岩', 'ようがん')) &&
@@ -4381,5 +4416,5 @@ module.exports = {
   scoutDirection, clusterSurfaceLava, evaluateVillageEvidence, findWalkPath,
   lookTurnPlan, easeOutCubic, droppedItemInfo,
   pillarItemRank, choosePillarItem, shouldPillar,
-  defenseThreatScore, selectDefenseThreat, isHostile
+  defenseThreatScore, selectDefenseThreat, isHostile, isPvPTarget
 }

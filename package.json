@@ -15,7 +15,7 @@
   "name": "muse-minecraft-bot-render",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-local.js && node test-combat.js && node test-gather.js && node test-scout.js && node test-look.js && node test-chat.js && node test-items.js && node test-navigation.js && node test-pillar.js && node test-defense.js",
+    "test": "node test-local.js && node test-combat.js && node test-gather.js && node test-scout.js && node test-look.js && node test-chat.js && node test-items.js && node test-navigation.js && node test-pillar.js && node test-defense.js && node test-pvp.js",
     "test:combat": "node test-combat.js"
   },
   "version": "1.0.0"
