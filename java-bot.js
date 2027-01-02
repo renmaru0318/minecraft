@@ -16,6 +16,15 @@
 // Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
 // Combat/attack only target hostile mobs (never players, unless attack
 // is explicitly given "player" or a username).
+//
+// Human-input discipline: the bot only acts through the same inputs a
+// person has -- W/A/S/D, Space, Shift, Q (drop), F (swap hands),
+// T + Enter (chat), mouse look, left click (attack/dig the cursor
+// target), right click (use/place on the cursor target), middle click
+// (pick block), number/inventory mouse clicks for hotbar & crafting.
+// Coordinates from block/entity data are only used to decide where to
+// walk (WASD) and where to point the mouse; the click itself always
+// lands on whatever the cursor is actually on, with occlusion checks.
 
 function log (...args) { console.log(new Date().toISOString(), ...args) }
 
@@ -248,6 +257,92 @@ class JavaBot {
 
   clearControls () {
     for (const c of CONTROLS) this.setControl(c, false)
+  }
+
+  // --- Human keyboard / mouse input layer ------------------------------
+  // key: w/a/s/d = move, space = jump/swim up, shift = sneak,
+  // ctrl = sprint (double-W equivalent), q = drop one held item,
+  // f = swap hands, t+enter = chat. Mouse: look + left/right/middle.
+  keyDown (key) {
+    const map = { w: 'forward', a: 'left', s: 'back', d: 'right', space: 'jump', shift: 'sneak', ctrl: 'sprint' }
+    const c = map[String(key).toLowerCase()]
+    if (c) this.setControl(c, true)
+    return Boolean(c)
+  }
+
+  keyUp (key) {
+    const map = { w: 'forward', a: 'left', s: 'back', d: 'right', space: 'jump', shift: 'sneak', ctrl: 'sprint' }
+    const c = map[String(key).toLowerCase()]
+    if (c) this.setControl(c, false)
+    return Boolean(c)
+  }
+
+  async tapKey (key, ms = 250) {
+    const k = String(key).toLowerCase()
+    if (k === 'q') { // Q: drop one of the held item
+      const held = this.bot.heldItem
+      if (!held) return 'Q: nothing in hand'
+      await this.bot.toss(held.type, null, 1)
+      return `Q: dropped 1 ${held.name}`
+    }
+    if (k === 'f') return 'F: ' + (await this.doSwapHands())
+    if (!this.keyDown(k)) return `unknown key ${key}`
+    await sleep(ms)
+    this.keyUp(k)
+    return `key ${k} for ${ms}ms`
+  }
+
+  // T opens chat, Enter sends it.
+  typeChat (text) { this.botChat(text); return `T+Enter: ${text}` }
+
+  // Mouse move: point the view (yaw/pitch in radians).
+  async mouseLook (yaw, pitch) { await this.bot.look(yaw, pitch, true); return 'mouse look' }
+
+  // Left click: attack the entity under the cursor, else dig the block
+  // under the cursor. Nothing else is ever hit.
+  async leftClick () {
+    let e = null
+    try { e = this.bot.entityAtCursor(4) } catch {}
+    if (e && e.type !== 'player') { this.bot.attack(e); return `left click: attacked ${e.name}` }
+    const block = this.cursorBlock(4.5)
+    if (!block) { try { this.bot.swingArm() } catch {}; return 'left click: nothing under cursor' }
+    if (await this.digVisible(block)) return `left click: dug ${block.name}`
+    return `left click: cursor not on ${block.name}, nothing dug`
+  }
+
+  // Right click: use the block under the cursor if it is usable,
+  // otherwise place the held block against its face / use held item.
+  async rightClick () {
+    const block = this.cursorBlock(4.5)
+    const usable = block && /crafting_table|chest|barrel|shulker|_door|trapdoor|fence_gate|_bed|furnace|anvil|lever|_button/.test(block.name)
+    if (usable) {
+      const ok = await this.activateVisible(block, async (b) => {
+        if (/chest|barrel|shulker/.test(b.name)) this.openWindow = await this.bot.openChest(b)
+        else if (/_bed$/.test(b.name)) await this.bot.sleep(b)
+        else if (/crafting_table|furnace|anvil/.test(b.name)) this.openWindow = await this.bot.openBlock(b)
+        else await this.bot.activateBlock(b)
+        if (this.openWindow) this.windowOpen = true
+      })
+      return ok ? `right click: used ${block.name}` : 'right click: occluded, nothing used'
+    }
+    if (block && this.bot.heldItem) {
+      const face = block.face != null ? faceVector(block.face) : null
+      if (face && await this.placeVisible(block, face)) return `right click: placed ${this.bot.heldItem.name}`
+      return 'right click: could not place on cursor face'
+    }
+    try { this.bot.activateItem(); setTimeout(() => { try { this.bot.deactivateItem() } catch {} }, 400) } catch {}
+    return 'right click: used held item'
+  }
+
+  // Middle click: pick the block under the cursor into the hand
+  // (from inventory, like a player; no creative give).
+  async middleClick () {
+    const block = this.cursorBlock(6)
+    if (!block) return 'middle click: nothing under cursor'
+    const item = this.bot.inventory.items().find(i => i.name === block.name)
+    if (!item) return `middle click: ${block.name} not in inventory`
+    await this.bot.equip(item, 'hand')
+    return `middle click: picked ${block.name}`
   }
 
   entityList (filter) {
@@ -1812,6 +1907,11 @@ class JavaBot {
     }
     const lookAt = line.match(/^lookat (log|tree|stone|mob|hostile|monster|player)$/)
     if (lookAt) return this.lookAtNearby(lookAt[1])
+    const keyCmd = line.match(/^key (w|a|s|d|space|shift|ctrl|q|f)(?: ([0-9]+))?$/)
+    if (keyCmd) return this.tapKey(keyCmd[1], keyCmd[2] ? Number(keyCmd[2]) : 250)
+    if (line === 'click left' || line === 'leftclick') return this.leftClick()
+    if (line === 'click right' || line === 'rightclick') return this.rightClick()
+    if (line === 'click middle' || line === 'middleclick') return this.middleClick()
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
     return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
@@ -2015,6 +2115,12 @@ function parseChatInstruction (raw) {
   return null
 }
 
+function faceVector (face) {
+  const { Vec3 } = require('vec3')
+  // prismarine raycast face: 0 bottom,1 top,2 north,3 south,4 west,5 east
+  return [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(0, 0, -1),
+    new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(1, 0, 0)][face] || null
+}
 function round1 (n) { return Math.round(n * 10) / 10 }
 function roundPos (p) { return { x: round1(p.x), y: round1(p.y), z: round1(p.z) } }
 function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
