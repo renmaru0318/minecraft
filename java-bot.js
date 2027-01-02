@@ -35,6 +35,13 @@ class JavaBot {
     this.lastChatEcho = null
     this.lastChatFrom = null
     this.onQuit = null
+    this.diag = [] // recent connection events for /status debugging
+  }
+
+  note (msg) {
+    this.diag.push({ at: Date.now(), msg: String(msg).slice(0, 300) })
+    if (this.diag.length > 40) this.diag.splice(0, this.diag.length - 40)
+    log('[java-diag]', msg)
   }
 
   connect ({ host, port = 25565, username, version } = {}) {
@@ -60,6 +67,22 @@ class JavaBot {
       checkTimeoutInterval: 60000
     })
     this.bot = bot
+    this.diag = []
+    this.note(`connecting ${host}:${port} as ${name} version=${version || 'auto'}`)
+    // Raw protocol diagnostics: which packets arrive before a drop tells
+    // us whether the server/proxy closed during handshake, login or
+    // configuration (EPIPE alone says nothing).
+    try {
+      bot._client.on('packet', (data, meta) => {
+        if (this.phase !== 'spawned') {
+          const extra = meta.name === 'disconnect' || meta.name === 'kick_disconnect'
+            ? ' ' + JSON.stringify(data).slice(0, 250) : ''
+          this.note(`pkt ${meta.state}/${meta.name}${extra}`)
+        }
+      })
+      bot._client.on('state', (s) => this.note(`state -> ${s}`))
+    } catch (e) { this.note('diag hook failed: ' + e.message) }
+    bot.once('login', () => this.note(`login ok version=${bot.version}`))
 
     bot.once('spawn', () => {
       this.phase = 'spawned'
@@ -80,15 +103,18 @@ class JavaBot {
     bot.on('kicked', (reason) => {
       const text = typeof reason === 'string' ? reason : JSON.stringify(reason)
       log('[java] KICKED', text)
+      this.note('KICKED ' + String(text).slice(0, 250))
       this.lastError = 'kicked: ' + String(text).slice(0, 300)
     })
     bot.on('error', (e) => {
       log('[java] ERROR', e && e.message)
+      this.note('ERROR ' + String(e && e.message || e))
       this.lastError = String(e && e.message || e)
       if (this.phase !== 'spawned') this.phase = 'error'
     })
     bot.on('end', (reason) => {
       log('[java] end', reason || '')
+      this.note('end ' + String(reason || ''))
       if (this.phase === 'spawned' || this.phase === 'connecting') this.phase = 'disconnected'
       this.clearTimers()
       if (this.bot === bot) this.bot = null
@@ -413,13 +439,37 @@ class JavaBot {
       lastChatEcho: this.lastChatEcho,
       lastChatFrom: this.lastChatFrom,
       lastError: this.lastError,
-      spawnedAt: this.spawnedAt
+      spawnedAt: this.spawnedAt,
+      diag: this.diag
     }
   }
+}
+
+// Server-list ping over raw TCP: distinguishes "server/proxy not
+// accepting" from "login rejected" without a full bot join.
+function probeJava (host, port) {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (r) => { if (!done) { done = true; resolve(r) } }
+    try {
+      const mc = require('minecraft-protocol')
+      const timer = setTimeout(() => finish({ ok: false, error: 'ping timeout 10s' }), 10000)
+      mc.ping({ host, port: Number(port) }, (err, res) => {
+        clearTimeout(timer)
+        if (err) return finish({ ok: false, error: String(err.message || err) })
+        finish({
+          ok: true,
+          version: res && res.version,
+          players: res && res.players,
+          description: JSON.stringify(res && res.description).slice(0, 200)
+        })
+      })
+    } catch (e) { finish({ ok: false, error: String(e.message || e) }) }
+  })
 }
 
 function round1 (n) { return Math.round(n * 10) / 10 }
 function roundPos (p) { return { x: round1(p.x), y: round1(p.y), z: round1(p.z) } }
 function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 
-module.exports = { JavaBot }
+module.exports = { JavaBot, probeJava }

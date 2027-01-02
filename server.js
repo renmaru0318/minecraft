@@ -28,7 +28,7 @@ const { AuthCacheStore } = require('./auth-cache')
 const { createFriendClient } = require('./friend')
 const { createSessionClient, patchXboxClient } = require('./sessions')
 const { createServerClient, probeServer, udpPing, getJoinDiag } = require('./join-server')
-const { JavaBot } = require('./java-bot')
+const { JavaBot, probeJava } = require('./java-bot')
 try {
   patchXboxClient(require('prismarine-xbox-services').XboxClient, log)
 } catch (e) {
@@ -548,6 +548,13 @@ const server = http.createServer(async (req, res) => {
       if (!Number.isInteger(port) || port < 1 || port > 65535) return sendJson(res, 400, { ok: false, error: 'bad port' })
       const result = javaBot.connect({ host, port, username: body.username, version: body.version })
       return sendJson(res, 200, { ok: true, ...result })
+    }
+    if (req.method === 'POST' && path === '/probe-java') {
+      const body = await readBody(req)
+      const host = String(body.host || '').trim()
+      const port = Number(body.port || 25565)
+      if (!/^[A-Za-z0-9.-]+$/.test(host)) return sendJson(res, 400, { ok: false, error: 'host required' })
+      return sendJson(res, 200, { ok: true, host, port, probe: await probeJava(host, port) })
     }
     if (req.method === 'POST' && path === '/disconnect-java') {
       return sendJson(res, 200, javaBot.disconnect('http request'))
