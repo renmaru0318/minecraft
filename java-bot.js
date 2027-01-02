@@ -72,6 +72,11 @@ class JavaBot {
     this._lastBotChat = null
     this._lastBotChatAt = 0
     this._chatQueue = null
+    this.vision = null // {png, meta} latest frame only, overwritten ~10fps
+    this.visionTimer = null
+    this.visionFps = 0
+    this._visionFrames = 0
+    this._visionFpsAt = Date.now()
   }
 
   note (msg) {
@@ -155,6 +160,7 @@ class JavaBot {
       this.spawnedAt = Date.now()
       log('[java] SPAWNED at', JSON.stringify(bot.entity?.position), 'version=', bot.version)
       this.startSafety()
+      this.startVision()
       if (first) setTimeout(() => this.botChat('こんにちは！Museだよ✨'), 800)
       if (this.wantFollow && !this.follow) setTimeout(() => { if (this.spawned) this.startFollow() }, 1200)
     })
@@ -231,6 +237,7 @@ class JavaBot {
   }
 
   clearTimers () {
+    this.stopVision()
     if (this.safetyTimer) { clearInterval(this.safetyTimer); this.safetyTimer = null }
     if (this.followTimer) { clearInterval(this.followTimer); this.followTimer = null }
     if (this.moveTimer) { clearTimeout(this.moveTimer); this.moveTimer = null }
@@ -1472,6 +1479,11 @@ class JavaBot {
       this.botChat(parsed.reply)
       return
     }
+    if (parsed.command === '__vision__') {
+      const { describeVision } = require('./vision')
+      this.botChat(describeVision(this.vision && this.vision.meta))
+      return
+    }
     if (parsed.command === '__summary__') {
       this.botChat(this.summary())
       return
@@ -1622,10 +1634,62 @@ class JavaBot {
     if (placeAt) return this.placeBlockAt(placeAt[1], Number(placeAt[2]), Number(placeAt[3]), Number(placeAt[4]))
     const build = line.match(/^build (wall|floor|pillar) (\S+)(?: ([0-9]+))?(?: ([0-9]+))?$/)
     if (build) return this.doBuild(build[1], build[2], Number(build[3] || 3), Number(build[4] || 1))
+    if (line === 'vision' || line === 'see' || line === 'look around') {
+      return this.vision ? JSON.stringify({ ...this.vision.meta, fps: this.visionFps }) : 'no vision frame yet'
+    }
+    const lookAt = line.match(/^lookat (log|tree|stone|mob|hostile|monster|player)$/)
+    if (lookAt) return this.lookAtVisible(lookAt[1])
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
     return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
   }
+
+  // Vision loop: render the bot's view ~10fps (100ms), keeping only
+  // the latest frame in memory (overwritten, never saved/accumulated).
+  // If a frame is slow on Render free CPU, resolution drops a step so
+  // the bot itself stays responsive.
+  startVision () {
+    this.stopVision()
+    let width = 80
+    const tick = () => {
+      if (!this.spawned || !this.bot?.entity) return
+      try {
+        const { renderVision } = require('./vision')
+        this.vision = renderVision(this.bot, { width, height: Math.round(width * 0.625) })
+        this._visionFrames++
+        const now = Date.now()
+        if (now - this._visionFpsAt >= 2000) {
+          this.visionFps = Math.round(this._visionFrames * 1000 / (now - this._visionFpsAt) * 10) / 10
+          this._visionFrames = 0; this._visionFpsAt = now
+        }
+        if (this.vision.meta.renderMs > 70 && width > 48) width -= 16
+        else if (this.vision.meta.renderMs < 25 && width < 80) width += 16
+      } catch (e) { log('[java] vision error', e.message) }
+    }
+    tick()
+    this.visionTimer = setInterval(tick, 100)
+  }
+
+  stopVision () {
+    if (this.visionTimer) { clearInterval(this.visionTimer); this.visionTimer = null }
+  }
+
+  // Turn toward the nearest thing of a kind that is actually visible
+  // in the current frame (perception-driven aiming).
+  async lookAtVisible (kind) {
+    if (!this.vision) return 'no vision frame yet'
+    const m = this.vision.meta
+    const target = kind === 'log' || kind === 'tree' ? m.nearestVisibleLog
+      : kind === 'stone' ? m.nearestVisibleStone
+      : kind === 'mob' || kind === 'hostile' || kind === 'monster' ? m.nearestVisibleHostile
+      : kind === 'player' ? m.nearestVisiblePlayer
+      : null
+    if (!target) return `no visible ${kind} in view`
+    const p = target.pos || target.position
+    await this.aimAt({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
+    return `looking at visible ${target.name || target.username || target.type} at ${target.nearest ?? target.distance}m`
+  }
+
 
   summary () {
     const bot = this.bot
@@ -1670,6 +1734,7 @@ class JavaBot {
       lastKnockback: this.lastKnockback,
       reconnects: this.reconnects,
       lastAction: this.lastAction,
+      vision: this.vision ? { ...this.vision.meta, fps: this.visionFps, pngBytes: this.vision.png.length, endpoint: '/vision.png' } : null,
       summary: this.summary(),
       lastError: this.lastError,
       spawnedAt: this.spawnedAt,
@@ -1719,6 +1784,9 @@ function parseChatInstruction (raw) {
   const has = (...words) => words.some(w => t.includes(w))
   if (has('こんにちは', 'やっほー', 'おはよう', 'こんばんは')) return { reply: 'こんにちは！Museだよ✨' }
   if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/木掘って/石掘って/倒して/止まって とか言ってね！' }
+  if (has('何が見える', 'なにが見える', '見えるもの', '景色', 'けしき')) return { command: '__vision__', ack: null }
+  if (has('木を見て', '木みて', '木の方見て')) return { command: 'lookat log', ack: '木を見るね！', report: true }
+  if (has('モンスター見て', 'モブ見て')) return { command: 'lookat mob', ack: 'モンスターを見るね！', report: true }
   if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: null }
   if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: null }
   if (has('スニークやめて', 'スニークカイジョ', 'スニーク解除', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
