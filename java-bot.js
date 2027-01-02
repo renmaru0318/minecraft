@@ -251,6 +251,25 @@ class JavaBot {
     await this.bot.look(nyaw, npitch, true)
   }
 
+  async aimAt (point) {
+    // Turn the head visibly toward the target (cursor on it), pause a
+    // beat, only then act -- not coordinate-only breaking.
+    for (let i = 0; i < 6; i++) {
+      const eye = this.bot.entity.position.offset(0, this.bot.entity.eyeHeight || 1.62, 0)
+      const dx = point.x - eye.x; const dy = point.y - eye.y; const dz = point.z - eye.z
+      const yaw = Math.atan2(-dx, -dz)
+      let dyaw = yaw - this.bot.entity.yaw
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz))
+      if (Math.abs(dyaw) < 0.03 && Math.abs(pitch - this.bot.entity.pitch) < 0.03) break
+      await this.smoothLookAt(point)
+      await sleep(120)
+    }
+    await this.smoothLookAt(point, true)
+    await sleep(300)
+  }
+
   async lookAtEntity (e, force = false) {
     const target = e.position.offset(0, (e.height || 1.8) * 0.85, 0)
     await this.smoothLookAt(target, force)
@@ -364,7 +383,7 @@ class JavaBot {
       ? this.nearestEntity(f === 'player' ? null : filter, { playersOnly: true })
       : this.nearestEntity(filter, { hostileOnly: true })
     if (!t) return filter ? `no hostile mob matching ${filter}` : 'no hostile mob nearby'
-    try { await this.lookAtEntity(t.entity, true) } catch {}
+    try { await this.aimAt(t.entity.position.offset(0, (t.entity.height || 1.8) * 0.85, 0)) } catch {}
     this.bot.attack(t.entity)
     return `attacked ${t.entity.username || t.entity.name} at ${round1(t.distance)}m`
   }
@@ -435,7 +454,7 @@ class JavaBot {
     if (!block) return 'no block in reach'
     const name = block.name
     try {
-      await this.smoothLookAt(block.position.offset(0.5, 0.5, 0.5), true)
+      await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
       await this.bot.dig(block)
       return `dug ${name}`
     } catch (e) {
@@ -449,7 +468,7 @@ class JavaBot {
     const ref = this.bot.blockAtCursor(4.5)
     if (!ref) return 'no block in reach to place against'
     try {
-      await this.smoothLookAt(ref.position.offset(0.5, 0.5, 0.5), true)
+      await this.aimAt(ref.position.offset(0.5, 1, 0.5))
       await this.bot.placeBlock(ref, { x: 0, y: 1, z: 0 })
       return `placed ${held.name}`
     } catch (e) {
@@ -499,7 +518,7 @@ class JavaBot {
         const block = bot.blockAt(found.position)
         if (!block || !/(_log|_stem)$/.test(block.name)) break
         if (bot.entity.position.distanceTo(block.position) > 4.5) break
-        await this.smoothLookAt(block.position.offset(0.5, 0.5, 0.5), true)
+        await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
         await bot.dig(block)
         dug++
         await sleep(400)
@@ -646,7 +665,7 @@ class JavaBot {
         const ref = this.bot.blockAt(me.offset(dx, -1, dz))
         const above = this.bot.blockAt(me.offset(dx, 0, dz))
         if (!ref || ref.name === 'air' || !above || above.name !== 'air') continue
-        await this.smoothLookAt(ref.position.offset(0.5, 0.5, 0.5), true)
+        await this.aimAt(ref.position.offset(0.5, 1, 0.5))
         await this.bot.placeBlock(ref, { x: 0, y: 1, z: 0 })
         return `placed ${item.name} at ${me.x + dx},${me.y},${me.z + dz}`
       }
@@ -656,6 +675,118 @@ class JavaBot {
     } finally {
       if (wasFollowing && this.spawned) this.startFollow()
     }
+  }
+
+  async doDrop (name) {
+    const items = this.bot.inventory.items()
+    if (!items.length) return 'nothing to drop'
+    if (!name || name === 'held') {
+      const held = this.bot.heldItem
+      if (!held) return 'nothing in hand'
+      await this.bot.tossStack(held)
+      return `dropped ${held.name} x${held.count}`
+    }
+    if (name === 'all') {
+      for (const i of items) await this.bot.tossStack(i)
+      return `dropped everything (${items.length} stacks)`
+    }
+    const item = items.find(i => i.name.includes(name))
+    if (!item) return `no item matching ${name}`
+    await this.bot.tossStack(item)
+    return `dropped ${item.name} x${item.count}`
+  }
+
+  async doSwapHands () {
+    const held = this.bot.heldItem
+    const off = this.bot.inventory.slots[45]
+    if (held) { await this.bot.equip(held, 'off-hand'); return `moved ${held.name} to off-hand` }
+    if (off) { await this.bot.equip(off, 'hand'); return `moved ${off.name} to main hand` }
+    return 'both hands empty'
+  }
+
+  async doOpen (name) {
+    const ids = []
+    for (const [n, b] of Object.entries(this.bot.registry?.blocksByName || {})) {
+      if (n.includes(name)) ids.push(b.id)
+    }
+    if (!ids.length) return `unknown block ${name}`
+    const block = this.bot.findBlock({ matching: ids, maxDistance: 16 })
+    if (!block) return `no ${name} nearby`
+    if (this.bot.entity.position.distanceTo(block.position) > 3.5) {
+      await this.doGoto(block.position.x, block.position.y, block.position.z, 2.4)
+    }
+    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
+    if (name.includes('chest') || name.includes('barrel') || name.includes('shulker')) {
+      this.openWindow = await this.bot.openChest(block)
+    } else {
+      this.openWindow = await this.bot.openBlock(block)
+    }
+    return `opened ${block.name}`
+  }
+
+  doCloseWindow () {
+    try { this.openWindow && this.openWindow.close() } catch {}
+    this.openWindow = null
+    return 'closed window'
+  }
+
+  async doShoot (filter) {
+    const bow = this.bot.inventory.items().find(i => i.name === 'bow' || i.name === 'crossbow')
+    if (!bow) return 'no bow in inventory'
+    const t = this.nearestEntity(filter, { hostileOnly: true })
+    await this.bot.equip(bow, 'hand')
+    if (t) await this.aimAt(t.entity.position.offset(0, (t.entity.height || 1.8) * 0.7, 0))
+    this.bot.activateItem()
+    await sleep(1200)
+    this.bot.deactivateItem()
+    return t ? `shot at ${t.entity.name}` : 'shot (no target)'
+  }
+
+  async doGuard (on) {
+    if (!on) { try { this.bot.deactivateItem() } catch {}; return 'guard off' }
+    const shield = this.bot.inventory.items().find(i => i.name === 'shield')
+    if (!shield) return 'no shield in inventory'
+    await this.bot.equip(shield, 'off-hand')
+    this.bot.activateItem(true)
+    return 'guarding with shield'
+  }
+
+  doSwim (seconds) {
+    // Hold jump to float/swim up for a while.
+    this.setControl('jump', true)
+    this.setControl('forward', true)
+    setTimeout(() => { this.setControl('jump', false); this.setControl('forward', false) }, seconds * 1000)
+    return `swimming up for ${seconds}s`
+  }
+
+  async doDoor () {
+    const ids = []
+    for (const [n, b] of Object.entries(this.bot.registry?.blocksByName || {})) {
+      if (n.endsWith('_door') || n.endsWith('_trapdoor') || n.endsWith('_fence_gate')) ids.push(b.id)
+    }
+    const block = this.bot.findBlock({ matching: ids, maxDistance: 8 })
+    if (!block) return 'no door nearby'
+    if (this.bot.entity.position.distanceTo(block.position) > 3.5) {
+      await this.doGoto(block.position.x, block.position.y, block.position.z, 2.2)
+    }
+    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
+    await this.bot.activateBlock(block)
+    return `used ${block.name}`
+  }
+
+  async doSleep () {
+    const ids = []
+    for (const [n, b] of Object.entries(this.bot.registry?.blocksByName || {})) {
+      if (n.endsWith('_bed')) ids.push(b.id)
+    }
+    const block = this.bot.findBlock({ matching: ids, maxDistance: 16 })
+    if (!block) return 'no bed nearby'
+    if (this.bot.entity.position.distanceTo(block.position) > 3) {
+      await this.doGoto(block.position.x, block.position.y, block.position.z, 2)
+    }
+    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
+    await this.bot.sleep(block)
+    return 'sleeping'
   }
 
   inventoryList () {
@@ -671,7 +802,7 @@ class JavaBot {
   }
 
   async doEat () {
-    const food = this.bot.inventory.items().find(i => /bread|apple|beef|pork|chicken|carrot|potato|melon|berries|stew|cooked/.test(i.name))
+    const food = this.bot.inventory.items().find(i => /bread|apple|beef|porkchop|chicken|carrot|potato|melon|berries|stew|cooked|mutton|rabbit|cod|salmon|cookie|pie|kelp/.test(i.name))
     if (!food) return 'no food in inventory'
     await this.bot.equip(food, 'hand')
     await this.bot.consume()
@@ -738,6 +869,21 @@ class JavaBot {
     if (line === 'pickup') return this.pickupNearby(24).then(n => `picked up ${n} item(s)`)
     const placeItem = line.match(/^placeitem (\S+)$/)
     if (placeItem) return this.doPlaceItem(placeItem[1])
+    const drop = line.match(/^drop(?: (\S+))?$/)
+    if (drop) return this.doDrop(drop[1] || null)
+    if (line === 'swap' || line === 'swap hands') return this.doSwapHands()
+    const open = line.match(/^open (\S+)$/)
+    if (open) return this.doOpen(open[1])
+    if (line === 'close') return this.doCloseWindow()
+    const shoot = line.match(/^shoot(?: (\S+))?$/)
+    if (shoot) return this.doShoot(shoot[1] || null)
+    if (line === 'guard on') return this.doGuard(true)
+    if (line === 'guard off') return this.doGuard(false)
+    const swim = line.match(/^swim(?: ([0-9.]+))?$/)
+    if (swim) return this.doSwim(Number(swim[1] || 3))
+    if (line === 'door') return this.doDoor()
+    if (line === 'sleep') return this.doSleep()
+    if (line === 'wake') { try { this.bot.wake() } catch {}; return 'woke up' }
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
     return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
