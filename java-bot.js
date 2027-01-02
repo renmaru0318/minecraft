@@ -72,6 +72,8 @@ class JavaBot {
     this._lastBotChat = null
     this._lastBotChatAt = 0
     this._chatQueue = null
+    this.focusDepth = 0 // >0 while aiming/acting: follow must not look at user
+    this.combatBusy = false
   }
 
   note (msg) {
@@ -290,7 +292,7 @@ class JavaBot {
   // lookAt snaps instantly, which looked jittery when called every
   // 200ms from follow/combat). force=true only when an action needs
   // exact aim right now.
-  async smoothLookAt (point, force = false) {
+  async smoothLookAt (point, force = false, maxStep = 0.22) {
     if (!this.bot || !this.bot.entity) return
     const eye = this.bot.entity.position.offset(0, this.bot.entity.eyeHeight || 1.62, 0)
     const dx = point.x - eye.x
@@ -306,9 +308,9 @@ class JavaBot {
     while (dyaw < -Math.PI) dyaw += Math.PI * 2
     const dpitch = pitch - this.bot.entity.pitch
     if (Math.abs(dyaw) < 0.02 && Math.abs(dpitch) < 0.02) return
-    const step = 0.22 // max radians per call
-    const nyaw = this.bot.entity.yaw + Math.max(-step, Math.min(step, dyaw * 0.45))
-    const npitch = this.bot.entity.pitch + Math.max(-step, Math.min(step, dpitch * 0.45))
+    const step = maxStep // max radians per call
+    const nyaw = this.bot.entity.yaw + Math.max(-step, Math.min(step, dyaw * (step > 0.3 ? 0.9 : 0.45)))
+    const npitch = this.bot.entity.pitch + Math.max(-step, Math.min(step, dpitch * (step > 0.3 ? 0.9 : 0.45)))
     await this.bot.look(nyaw, npitch, true)
   }
 
@@ -334,6 +336,151 @@ class JavaBot {
   async lookAtEntity (e, force = false) {
     const target = e.position.offset(0, (e.height || 1.8) * 0.85, 0)
     await this.smoothLookAt(target, force)
+  }
+
+  // --- Line-of-sight / cursor discipline -------------------------------
+  // Never dig/place/use/attack a target that is behind another block,
+  // and never act until the cursor is actually on the target. Follow
+  // looking at the user is suspended while focusDepth>0 or in combat,
+  // so we never fight a zombie behind us while facing the user.
+  eyePos () {
+    return this.bot.entity.position.offset(0, this.bot.entity.eyeHeight || 1.62, 0)
+  }
+
+  raycastFromEye (dir, range) {
+    try { return this.bot.world.raycast(this.eyePos(), dir, range) } catch { return null }
+  }
+
+  cursorBlock (range = 4.5) {
+    const yaw = this.bot.entity.yaw; const pitch = this.bot.entity.pitch
+    const Vec3 = require('vec3')
+    const dir = new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+    return this.raycastFromEye(dir.normalize(), range)
+  }
+
+  // First block hit on the way to `point`, or null. If it is not the
+  // intended block, the intended block is occluded.
+  firstBlockToward (point) {
+    const eye = this.eyePos()
+    const Vec3 = require('vec3')
+    const delta = new Vec3(point.x - eye.x, point.y - eye.y, point.z - eye.z)
+    const dist = delta.norm()
+    if (dist < 0.001) return null
+    return this.raycastFromEye(delta.normalize(), dist + 0.05)
+  }
+
+  // A point on `block` that is genuinely visible (ray hits this block
+  // first), or null when a block in front occludes every sampled point.
+  visibleBlockPoint (block) {
+    if (!block?.position) return null
+    const vals = [0.5, 0.25, 0.75, 0.1, 0.9]
+    for (const y of vals) for (const x of vals) for (const z of vals) {
+      const pt = block.position.offset(x, y, z)
+      const hit = this.firstBlockToward(pt)
+      if (hit && hit.position.equals(block.position)) return pt
+    }
+    return null
+  }
+
+  async aimAtBlock (block) {
+    const pt = this.visibleBlockPoint(block)
+    if (!pt) return false
+    this.focusDepth++
+    try {
+      await this.aimAt(pt)
+      const cursor = this.cursorBlock(6)
+      if (cursor && cursor.position.equals(block.position)) return true
+      // One retry with another visible point (eye-height rounding).
+      const pt2 = this.visibleBlockPoint(block)
+      if (!pt2) return false
+      await this.aimAt(pt2)
+      const c2 = this.cursorBlock(6)
+      return Boolean(c2 && c2.position.equals(block.position))
+    } finally { this.focusDepth-- }
+  }
+
+  async digVisible (block) {
+    this.focusDepth++
+    try {
+      if (!(await this.aimAtBlock(block))) return false
+      const now = this.bot.blockAt(block.position)
+      if (!now || now.name !== block.name) return false
+      const cursor = this.cursorBlock(6)
+      if (!cursor || !cursor.position.equals(block.position)) return false
+      await this.bot.dig(now)
+      return true
+    } finally { this.focusDepth-- }
+  }
+
+  async activateVisible (block, fn) {
+    this.focusDepth++
+    try {
+      if (!(await this.aimAtBlock(block))) return false
+      await fn(block)
+      return true
+    } finally { this.focusDepth-- }
+  }
+
+  // Place against a specific face only if that face is what the cursor
+  // is on (not a block in front of it).
+  async placeVisible (ref, faceVec) {
+    const vals = [0.5, 0.3, 0.7, 0.15, 0.85]
+    this.focusDepth++
+    try {
+      for (const a of vals) for (const b of vals) {
+        const pt = ref.position.offset(
+          faceVec.x !== 0 ? (faceVec.x > 0 ? 1 : 0) : a,
+          faceVec.y !== 0 ? (faceVec.y > 0 ? 1 : 0) : a,
+          faceVec.z !== 0 ? (faceVec.z > 0 ? 1 : 0) : (faceVec.x !== 0 || faceVec.y !== 0 ? b : a))
+        const hit = this.firstBlockToward(pt)
+        if (!hit || !hit.position.equals(ref.position)) continue
+        await this.aimAt(pt)
+        const cursor = this.cursorBlock(6)
+        if (!cursor || !cursor.position.equals(ref.position)) continue
+        await this.bot.placeBlock(ref, faceVec)
+        return true
+      }
+      return false
+    } finally { this.focusDepth-- }
+  }
+
+  entityVisiblePoint (e) {
+    if (!e?.position) return null
+    for (const f of [0.85, 0.5, 0.3, 0.65, 0.15]) {
+      const pt = e.position.offset(0, (e.height || 1.8) * f, 0)
+      const eye = this.eyePos()
+      const hit = this.firstBlockToward(pt)
+      if (!hit) return pt
+      const hitDist = eye.distanceTo(hit.intersect || hit.position.offset(0.5, 0.5, 0.5))
+      if (hitDist >= eye.distanceTo(pt) - 0.35) return pt
+    }
+    return null
+  }
+
+  // Face the entity, confirm the cursor is on it, only then attack.
+  async attackVisible (e) {
+    if (!e?.position) return false
+    if (this.bot.entity.position.distanceTo(e.position) > 3.6) return false
+    this.focusDepth++
+    try {
+      for (const f of [0.85, 0.5, 0.65, 0.3]) {
+        if (!this.entityVisiblePoint(e)) return false // occluded by a block
+        await this.aimAt(e.position.offset(0, (e.height || 1.8) * f, 0))
+        let at = null
+        try { at = this.bot.entityAtCursor(4) } catch {}
+        if (at && at.id === e.id) { this.bot.attack(e); return true }
+      }
+      return false
+    } finally { this.focusDepth-- }
+  }
+
+  yawDiffTo (point) {
+    const eye = this.eyePos()
+    const yaw = Math.atan2(-(point.x - eye.x), -(point.z - eye.z))
+    let d = yaw - this.bot.entity.yaw
+    while (d > Math.PI) d -= Math.PI * 2
+    while (d < -Math.PI) d += Math.PI * 2
+    return d
   }
 
   doJump () {
@@ -399,6 +546,9 @@ class JavaBot {
     let tick = 0
     this.followTimer = setInterval(async () => {
       if (!this.spawned || !this.follow) return
+      // While fighting or aiming/acting, never look at (or walk toward)
+      // the user: the target owns the view until the action is done.
+      if (this.combat || this.focusDepth > 0) return
       if (this.windowOpen) {
         // A window (crafting table etc.) is open: do not come closer.
         this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
@@ -456,8 +606,9 @@ class JavaBot {
       ? this.nearestEntity(f === 'player' ? null : filter, { playersOnly: true })
       : this.nearestEntity(filter, { hostileOnly: true })
     if (!t) return filter ? `no hostile mob matching ${filter}` : 'no hostile mob nearby'
-    try { await this.aimAt(t.entity.position.offset(0, (t.entity.height || 1.8) * 0.85, 0)) } catch {}
-    this.bot.attack(t.entity)
+    if (t.distance > 3.6) return `${t.entity.username || t.entity.name} is ${round1(t.distance)}m away (out of reach, not attacking)`
+    const hit = await this.attackVisible(t.entity)
+    if (!hit) return `could not get cursor on ${t.entity.username || t.entity.name} (occluded?), not attacking`
     return `attacked ${t.entity.username || t.entity.name} at ${round1(t.distance)}m`
   }
 
@@ -471,7 +622,9 @@ class JavaBot {
     let lastAttack = 0
     let tick = 0
     this.combatTimer = setInterval(async () => {
-      if (!this.spawned || !this.combat) return
+      if (!this.spawned || !this.combat || this.combatBusy) return
+      this.combatBusy = true
+      try {
       tick++
       if (this.combat.lowHealth && this.bot.health != null && this.bot.health <= this.combat.lowHealth) {
         this.lastCombatResult = `retreated at health ${this.bot.health}`
@@ -500,19 +653,26 @@ class JavaBot {
         this.clearControls()
         return
       }
-      // Face the mob (not the user), smoothly, every other tick.
-      if (tick % 2 === 0) { try { await this.lookAtEntity(target) } catch {} }
-      this.checkStuck(distance > 3)
-      this.applyDetour()
-      this.setControl('forward', distance > 3)
-      this.setControl('back', distance < 1.6)
+      // Face the mob (not the user). Turn fast when it is behind us,
+      // and do not walk forward until we are actually facing it --
+      // otherwise we stride toward the user while fighting backwards.
+      const aimPoint = target.position.offset(0, (target.height || 1.8) * 0.85, 0)
+      const yawDiff = Math.abs(this.yawDiffTo(aimPoint))
+      try { await this.smoothLookAt(aimPoint, false, yawDiff > 0.8 ? 0.65 : 0.3) } catch {}
+      const facing = Math.abs(this.yawDiffTo(aimPoint)) < 0.55
+      this.checkStuck(distance > 3 && facing)
+      if (facing) this.applyDetour(); else { this.setControl('left', false); this.setControl('right', false) }
+      this.setControl('forward', distance > 3 && facing)
+      this.setControl('back', distance < 1.6 && facing)
       this.setControl('sprint', false)
-      if (distance > 3 && this.bot.entity.onGround && this.bot.blockAtCursor(1.2)) this.doJump()
-      if (distance <= 3.4 && Date.now() - lastAttack >= 600) {
+      if (distance > 3 && facing && this.bot.entity.onGround && this.cursorBlock(1.2)) this.doJump()
+      if (distance <= 3.4 && facing && Date.now() - lastAttack >= 600) {
         lastAttack = Date.now()
-        this.combat.attacks++
-        try { await this.lookAtEntity(target, true); this.bot.attack(target) } catch {}
+        // Attack only with the cursor on the mob and a clear line of
+        // sight; a block in front means no swing through it.
+        if (await this.attackVisible(target)) this.combat.attacks++
       }
+      } finally { this.combatBusy = false }
     }, 200)
     return `combat started${filter ? ' vs ' + filter : ''} vs ${first.entity.name} at ${round1(first.distance)}m`
   }
@@ -555,13 +715,13 @@ class JavaBot {
   }
 
   async doDig () {
-    const block = this.bot.blockAtCursor(4.5)
+    // Only the block the cursor is actually on -- never one behind it.
+    const block = this.cursorBlock(4.5)
     if (!block) return 'no block in reach'
     const name = block.name
     try {
       await this.equipBestTool(/log|planks|wood/.test(name) ? 'axe' : /dirt|sand|gravel/.test(name) ? 'shovel' : 'pickaxe')
-      await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-      await this.bot.dig(block)
+      if (!(await this.digVisible(block))) return `cursor not on ${name} (occluded?), not digging`
       return `dug ${name}`
     } catch (e) {
       return `dig failed: ${e.message}`
@@ -571,11 +731,11 @@ class JavaBot {
   async doPlace () {
     const held = this.bot.heldItem
     if (!held) return 'nothing in hand (equip a block first)'
-    const ref = this.bot.blockAtCursor(4.5)
+    const ref = this.cursorBlock(4.5)
     if (!ref) return 'no block in reach to place against'
     try {
-      await this.aimAt(ref.position.offset(0.5, 1, 0.5))
-      await this.bot.placeBlock(ref, { x: 0, y: 1, z: 0 })
+      const Vec3 = require('vec3')
+      if (!(await this.placeVisible(ref, new Vec3(0, 1, 0)))) return 'cursor not on that block face, not placing'
       return `placed ${held.name}`
     } catch (e) {
       return `place failed: ${e.message}`
@@ -616,17 +776,32 @@ class JavaBot {
         if (name.endsWith('_log') || name.endsWith('_stem')) ids.push(b.id)
       }
       if (!ids.length) return 'log block types unknown'
+      const triedLogs = new Set()
       while (dug < want && this.spawned && gen === this.actionGen) {
-        const found = bot.findBlock({ matching: ids, maxDistance: 32 })
-        if (!found) break
-        if (bot.entity.position.distanceTo(found.position) > 3.5) {
-          await this.doGoto(found.position.x, found.position.y, found.position.z, 2.4)
+        const positions = (bot.findBlocks({ matching: ids, maxDistance: 32, count: 24 }) || [])
+          .filter(q => !triedLogs.has(`${q.x},${q.y},${q.z}`))
+          .sort((a, b) => bot.entity.position.distanceTo(a) - bot.entity.position.distanceTo(b))
+        if (!positions.length) break
+        const foundPos = positions[0]
+        triedLogs.add(`${foundPos.x},${foundPos.y},${foundPos.z}`)
+        if (bot.entity.position.distanceTo(foundPos.offset(0.5, 0.5, 0.5)) > 3.5) {
+          await this.doGoto(foundPos.x, foundPos.y, foundPos.z, 2.4)
         }
-        const block = bot.blockAt(found.position)
-        if (!block || !/(_log|_stem)$/.test(block.name)) break
-        if (bot.entity.position.distanceTo(block.position) > 4.5) break
-        await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-        await bot.dig(block)
+        let block = bot.blockAt(foundPos)
+        if (!block || !/(_log|_stem)$/.test(block.name)) continue
+        if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > 4.5) continue
+        // If a block in front occludes this log, step around to a side
+        // with a clear view instead of digging through the front block.
+        if (!this.visibleBlockPoint(block)) {
+          let cleared = false
+          for (const [ox, oz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            await this.doGoto(foundPos.x + ox + 0.5, foundPos.y, foundPos.z + oz + 0.5, 0.9)
+            block = bot.blockAt(foundPos)
+            if (block && this.visibleBlockPoint(block)) { cleared = true; break }
+          }
+          if (!cleared) continue // occluded log: pick another, never dig through
+        }
+        if (!(await this.digVisible(block))) continue
         dug++
         await sleep(400)
         await this.pickupNearby(8) // collect the dropped log
@@ -745,8 +920,9 @@ class JavaBot {
         const now = bot.entity.position
         if (Math.floor(now.x) === p.x && Math.floor(now.z) === p.z &&
             p.y === Math.floor(now.y) - 1) continue
-        await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-        await bot.dig(block)
+        // Occluded stone (block in front): skip it, dig another --
+        // never reach through the front block.
+        if (!(await this.digVisible(block))) continue
         dug++
         await sleep(400)
         await this.pickupNearby(8) // collect the dropped cobblestone
@@ -910,8 +1086,9 @@ class JavaBot {
       await this.doGoto(block.position.x, block.position.y, block.position.z, 2.4)
     }
     this.clearControls()
-    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-    const window = await this.bot.openBlock(block)
+    let window = null
+    const opened = await this.activateVisible(block, async (b) => { window = await this.bot.openBlock(b) })
+    if (!opened || !window) return null
     this.openWindow = window
     this.windowOpen = true
     this.clearControls()
@@ -1092,16 +1269,10 @@ class JavaBot {
           Math.floor(e.position.x) === targetPos.x && Math.floor(e.position.z) === targetPos.z &&
           e.position.y > targetPos.y - 1 && e.position.y < targetPos.y + 2)
         if (occupied) continue
-        // Aim at the top face until the cursor really is on the ref block.
-        let aimed = false
-        for (const [ox, oz] of [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7]]) {
-          await this.aimAt(ref.position.offset(ox, 1, oz))
-          const cursor = this.bot.blockAtCursor(4.5)
-          if (cursor && cursor.position.equals(ref.position)) { aimed = true; break }
-        }
-        if (!aimed) continue
+        // Place only with the cursor on the ref block's top face and
+        // nothing occluding it.
         try {
-          await this.bot.placeBlock(ref, new Vec3(0, 1, 0))
+          if (!(await this.placeVisible(ref, new Vec3(0, 1, 0)))) continue
         } catch (e) { lastError = e.message; continue }
         await sleep(400)
         const placed = this.bot.blockAt(targetPos)
@@ -1157,12 +1328,14 @@ class JavaBot {
       await this.doGoto(block.position.x, block.position.y, block.position.z, 2.4)
     }
     this.clearControls()
-    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-    if (name.includes('chest') || name.includes('barrel') || name.includes('shulker')) {
-      this.openWindow = await this.bot.openChest(block)
-    } else {
-      this.openWindow = await this.bot.openBlock(block)
-    }
+    const opened = await this.activateVisible(block, async (b) => {
+      if (name.includes('chest') || name.includes('barrel') || name.includes('shulker')) {
+        this.openWindow = await this.bot.openChest(b)
+      } else {
+        this.openWindow = await this.bot.openBlock(b)
+      }
+    })
+    if (!opened) return `${block.name} is occluded by a block in front, not opening through it`
     this.windowOpen = true
     this.clearControls() // stay here while open; follow must not approach
     return `opened ${block.name}`
@@ -1180,7 +1353,12 @@ class JavaBot {
     if (!bow) return 'no bow in inventory'
     const t = this.nearestEntity(filter, { hostileOnly: true })
     await this.bot.equip(bow, 'hand')
-    if (t) await this.aimAt(t.entity.position.offset(0, (t.entity.height || 1.8) * 0.7, 0))
+    if (t) {
+      if (!this.entityVisiblePoint(t.entity)) return `${t.entity.name} is occluded by a block, not shooting through it`
+      this.focusDepth++
+      try { await this.aimAt(t.entity.position.offset(0, (t.entity.height || 1.8) * 0.7, 0)) } finally { this.focusDepth-- }
+      if (!this.entityVisiblePoint(t.entity)) return `${t.entity.name} moved behind a block, not shooting`
+    }
     this.bot.activateItem()
     await sleep(1200)
     this.bot.deactivateItem()
@@ -1214,8 +1392,9 @@ class JavaBot {
     if (this.bot.entity.position.distanceTo(block.position) > 3.5) {
       await this.doGoto(block.position.x, block.position.y, block.position.z, 2.2)
     }
-    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-    await this.bot.activateBlock(block)
+    if (!(await this.activateVisible(block, async (b) => { await this.bot.activateBlock(b) }))) {
+      return `${block.name} is occluded by a block in front, not using through it`
+    }
     return `used ${block.name}`
   }
 
@@ -1229,8 +1408,9 @@ class JavaBot {
     if (this.bot.entity.position.distanceTo(block.position) > 3) {
       await this.doGoto(block.position.x, block.position.y, block.position.z, 2)
     }
-    await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-    await this.bot.sleep(block)
+    if (!(await this.activateVisible(block, async (b) => { await this.bot.sleep(b) }))) {
+      return 'bed is occluded by a block in front, not sleeping through it'
+    }
     return 'sleeping'
   }
 
@@ -1349,9 +1529,7 @@ class JavaBot {
       const ref = bot.blockAt(target.offset(dx, dy, dz))
       if (!ref || ref.boundingBox !== 'block') continue
       const faceVec = new Vec3(-dx, -dy, -dz)
-      const aim = ref.position.offset(0.5 - dx * 0.5, 0.5 - dy * 0.5, 0.5 - dz * 0.5)
-      await this.aimAt(aim)
-      try { await bot.placeBlock(ref, faceVec) } catch { continue }
+      try { if (!(await this.placeVisible(ref, faceVec))) continue } catch { continue }
       await sleep(250)
       const placed = bot.blockAt(target)
       if (placed && placed.name === item.name) return `placed ${item.name} at ${target.x},${target.y},${target.z}`
@@ -1414,8 +1592,11 @@ class JavaBot {
         if (block.name === 'water' || block.name === 'lava' || block.name === 'bedrock') break
         if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > 4.5) break
         const isStone = /^(stone|cobblestone|deepslate)$/.test(block.name)
-        await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
-        try { await bot.dig(block) } catch { break }
+        // Only dig the block the cursor is on; if the column is
+        // occluded by a block in front, stop this column.
+        let dugIt = false
+        try { dugIt = await this.digVisible(block) } catch { break }
+        if (!dugIt) break
         if (isStone) { dug++; await sleep(300); await this.pickupNearby(6) }
         await sleep(200)
       }
