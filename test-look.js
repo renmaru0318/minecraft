@@ -52,6 +52,18 @@ async function main () {
   const lastStep = Math.abs(calls.at(-1).yaw - calls.at(-2).yaw)
   assert.ok(firstStep > lastStep, 'ease-out should start faster than it finishes')
 
+  // Calm view: tiny non-force corrections and repeated same-target
+  // calls do not move the head again.
+  const before = calls.length
+  await bot.smoothLookAt({ x: 0.2, y: 65.62, z: 10 }, false)
+  assert.strictEqual(calls.length, before)
+  assert.ok(bot.lookStats.skipped >= 1)
+  await bot.smoothLookAt({ x: 10, y: 65.62, z: 0 }, false)
+  const afterTurn = calls.length
+  assert.ok(afterTurn > before)
+  await bot.smoothLookAt({ x: 10, y: 65.62, z: 0 }, false)
+  assert.strictEqual(calls.length, afterTurn)
+
   console.log('test-look: all passed')
 }
 

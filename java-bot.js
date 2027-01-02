@@ -341,6 +341,10 @@ class JavaBot {
     this.followLoopRunning = false
     this.lastJumpAt = 0
     this.lookGen = 0 // newest look animation wins; older ones stop
+    this.lastLookAt = 0
+    this.lastLookPoint = null
+    this.lookStats = { calls: 0, turns: 0, skipped: 0 }
+    this.recentDrops = [] // [{x,y,z,at}] do not pick these back up
   }
 
   note (msg) {
@@ -715,10 +719,26 @@ class JavaBot {
     while (dyaw < -Math.PI) dyaw += Math.PI * 2
     const dpitch = pitch - startPitch
     const angle = Math.hypot(dyaw, dpitch)
+    this.lookStats.calls++
     if (angle < 0.02) {
+      this.lookStats.skipped++
       if (force) await this.bot.look(yaw, pitch, true)
       return true
     }
+    // Calm view: small corrections are not worth a visible head move.
+    // Force (click/dig/attack aim) still aligns exactly.
+    if (!force && angle < 0.14) { this.lookStats.skipped++; return true }
+    // Same nearby target again within 800ms: keep the current gaze
+    // unless the needed turn is large (target really moved).
+    const now = Date.now()
+    if (!force && this.lastLookPoint && now - this.lastLookAt < 800 && angle < 0.45 &&
+        Math.hypot(point.x - this.lastLookPoint.x, point.y - this.lastLookPoint.y, point.z - this.lastLookPoint.z) < 1.2) {
+      this.lookStats.skipped++
+      return true
+    }
+    this.lastLookAt = now
+    this.lastLookPoint = { x: point.x, y: point.y, z: point.z }
+    this.lookStats.turns++
 
     const gen = ++this.lookGen
     const plan = lookTurnPlan(angle, maxStep)
@@ -976,8 +996,15 @@ class JavaBot {
         return
       }
       // Look smoothly, and only every other tick, to avoid jitter.
-      if (tick % 2 === 0) { try { await this.lookAtEntity(t.entity) } catch {} }
+      if (tick % 6 === 0) { try { await this.lookAtEntity(t.entity) } catch {} } // ~1.2s, deadband inside
       const d = t.distance
+      // Do not walk over items we just dropped for renren.
+      const dropNear = (this.recentDrops || []).some(q => Date.now() - q.at < 120000 &&
+        Math.hypot(q.x - this.bot.entity.position.x, q.z - this.bot.entity.position.z) < 1.6)
+      if (dropNear && d <= 3.2) {
+        this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
+        return
+      }
       this.checkStuck(d > 2.2)
       this.applyDetour()
       const cliff = d > 2.2 && this.bot.entity.onGround && this.cliffAhead()
@@ -1173,7 +1200,9 @@ class JavaBot {
     for (let i = 0; i < 8 && this.spawned; i++) {
       const items = Object.values(this.bot.entities || {})
         .filter(e => e && e.name === 'item' && e.position &&
-          this.bot.entity.position.distanceTo(e.position) <= maxDist)
+          this.bot.entity.position.distanceTo(e.position) <= maxDist &&
+          !(this.recentDrops || []).some(q => Date.now() - q.at < 120000 &&
+            Math.hypot(q.x - e.position.x, q.z - e.position.z) < 2))
         .sort((a, b) => this.bot.entity.position.distanceTo(a.position) - this.bot.entity.position.distanceTo(b.position))
       if (!items.length) break
       const before = this.bot.inventory.items().reduce((a, x) => a + x.count, 0)
@@ -2680,6 +2709,9 @@ class JavaBot {
   }
 
   async doDrop (name) {
+    const pos = this.bot.entity.position
+    this.recentDrops = [...(this.recentDrops || []).filter(q => Date.now() - q.at < 120000),
+      { x: pos.x, y: pos.y, z: pos.z, at: Date.now() }]
     const items = this.bot.inventory.items()
     if (!items.length) return 'nothing to drop'
     if (!name || name === 'held') {
@@ -3415,6 +3447,7 @@ class JavaBot {
         command: this.pendingInstruction.command, retries: this.pendingInstruction.retries
       } : null,
       queuedBotChat: this._chatQueue.map(q => q.text),
+      lookStats: this.lookStats,
       scout: this.scout,
       summary: this.summary(),
       lastError: this.lastError,
