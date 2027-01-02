@@ -806,8 +806,16 @@ class JavaBot {
 
   stopCombat (why) {
     if (this.combatTimer) { clearInterval(this.combatTimer); this.combatTimer = null }
+    const wasFighting = Boolean(this.combat)
     if (this.combat && why) log('[java] combat stopped:', why)
     this.combat = null
+    this.combatBusy = false
+    // Fighting done: go back to renren and follow (unless he told us
+    // to stop / flee / died, where follow resumes via wantFollow).
+    if (wasFighting && this.spawned && !['stop', 'flee', 'died'].includes(why) &&
+        !String(why || '').startsWith('cancel')) {
+      this.startFollow()
+    }
     return 'combat stopped'
   }
 
@@ -1839,14 +1847,24 @@ class JavaBot {
   // Returns a string, or a Promise<string> for async actions. The HTTP
   // layer awaits either.
   handleCommand (raw) {
+    // After an instruction from renren (app chat or Minecraft chat,
+    // both funnel through here) completes, come back and follow him.
+    // Exceptions are instructions whose whole point is to stay/stop,
+    // or ongoing states (combat/move/swim/flee/guard/sleep) that own
+    // the keys until they finish -- combat resumes follow on ending.
+    const line = String(raw || '').trim()
+    const noFollow = /^(stop|follow stop|quit|sleep|guard on|combat start.*|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
+    const done = (v) => {
+      this.lastAction = String(v).slice(0, 200)
+      if (!noFollow && this.spawned && !this.windowOpen) this.startFollow()
+      return v
+    }
     try {
       const r = this._handleCommand(raw)
       if (r && typeof r.then === 'function') {
-        return r.then(v => { this.lastAction = String(v).slice(0, 200); return v })
-          .catch(e => `error: ${e.message}`)
+        return r.then(done).catch(e => `error: ${e.message}`)
       }
-      this.lastAction = String(r).slice(0, 200)
-      return r
+      return done(r)
     } catch (e) { return `error: ${e.message}` }
   }
 
