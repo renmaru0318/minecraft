@@ -76,9 +76,14 @@ function installNetherNetPatch (log = console.log) {
       log('[join-server] attached self-signed identity')
     }
     // HTTP signalling is full-ICE (no trickle): the offer must already
-    // carry every candidate, and behind Render's NAT a host candidate is
-    // a private IP the server cannot reach. STUN gives a srflx candidate.
-    if (!this.credentials || !this.credentials.length) {
+    // carry every candidate. Real Bedrock clients configure NO STUN/TURN
+    // and offer host candidates only; BDS learns the peer-reflexive
+    // address from the ICE check source. Offering a srflx candidate
+    // behind Render's NAT got candidate-pair requestsSent=1/resp=0
+    // against Aternos (2027-01-02): the srflx mapping is for the STUN
+    // server, not for Aternos, so BDS replies go to a dead mapping.
+    // MC_ICE_STUN=1 restores the STUN srflx candidate for experiments.
+    if (process.env.MC_ICE_STUN === '1' && (!this.credentials || !this.credentials.length)) {
       this.credentials = [{ urls: 'stun:stun.l.google.com:19302' }]
     }
     // Default 5s inactivity budget after the answer is tight for
@@ -170,7 +175,10 @@ async function probeServer (host, port) {
 }
 
 function createServerClient (bedrock, opts) {
-  const { host, port = 19132, username, version, mode = 'offline', authflow, authTitle, deviceType, deviceVersion, log, onSignal } = opts
+  const { host, port = 19132, version, mode = 'offline', authflow, authTitle, deviceType, deviceVersion, log, onSignal } = opts
+  // Offline display name is plain "Muse" (user request); online mode
+  // keeps the Microsoft gamertag (Muse3959).
+  const username = mode === 'offline' ? 'Muse' : opts.username
   installNetherNetPatch(log)
   pending = {
     host,
