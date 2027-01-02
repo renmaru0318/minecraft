@@ -526,15 +526,6 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (req.method === 'GET' && (path === '/vision.png' || path === '/vision')) {
-      // Latest rendered view frame (~10fps, in memory only, overwritten).
-      if (!javaBot.vision) return sendJson(res, 404, { ok: false, error: 'no vision frame yet (bot not spawned?)' })
-      if (path === '/vision' || url.searchParams.get('format') === 'json') {
-        return sendJson(res, 200, { ok: true, fps: javaBot.visionFps, pngBytes: javaBot.vision.png.length, ...javaBot.vision.meta })
-      }
-      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' })
-      return res.end(javaBot.vision.png)
-    }
     if (req.method === 'GET' && path === '/status') {
       return sendJson(res, 200, { ...publicStatus(), bot: core.status(), java: javaBot.status(), lastError: session.lastError, sessionsSeen: session.sessionsSeen })
     }
