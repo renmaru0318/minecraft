@@ -61,7 +61,7 @@ function blockColor (name) {
   return c
 }
 
-const AIR = new Set(['air', 'cave_air', 'void_air'])
+const AIR = new Set(['air', 'cave_air', 'void_air', 'light', 'structure_void'])
 const PASS_THROUGH = new Set(['air', 'cave_air', 'void_air', 'water', 'lava'])
 
 // Fast block-name lookup: world.getBlockStateId(plainPos) ->

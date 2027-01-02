@@ -1644,34 +1644,45 @@ class JavaBot {
     return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
   }
 
-  // Vision loop: render the bot's view ~10fps (100ms), keeping only
+  // Vision loop: render the bot's view at 10-20fps (adaptive), keeping only
   // the latest frame in memory (overwritten, never saved/accumulated).
   // If a frame is slow on Render free CPU, resolution drops a step so
   // the bot itself stays responsive.
   startVision () {
     this.stopVision()
-    let width = 80
+    let width = 96
+    let stopped = false
+    this._visionStop = () => { stopped = true }
     const tick = () => {
-      if (!this.spawned || !this.bot?.entity) return
-      try {
-        const { renderVision } = require('./vision')
-        this.vision = renderVision(this.bot, { width, height: Math.round(width * 0.625) })
-        this._visionFrames++
-        const now = Date.now()
-        if (now - this._visionFpsAt >= 2000) {
-          this.visionFps = Math.round(this._visionFrames * 1000 / (now - this._visionFpsAt) * 10) / 10
-          this._visionFrames = 0; this._visionFpsAt = now
-        }
-        if (this.vision.meta.renderMs > 70 && width > 48) width -= 16
-        else if (this.vision.meta.renderMs < 25 && width < 80) width += 16
-      } catch (e) { log('[java] vision error', e.message) }
+      if (stopped) return
+      let delay = 50 // target 20fps when rendering is cheap
+      if (this.spawned && this.bot?.entity) {
+        try {
+          const { renderVision } = require('./vision')
+          this.vision = renderVision(this.bot, { width, height: Math.round(width * 0.625) })
+          this._visionFrames++
+          const now = Date.now()
+          if (now - this._visionFpsAt >= 2000) {
+            this.visionFps = Math.round(this._visionFrames * 1000 / (now - this._visionFpsAt) * 10) / 10
+            this._visionFrames = 0; this._visionFpsAt = now
+          }
+          // Adapt to Render free CPU: slow frame -> lower resolution
+          // and frame rate; cheap frame -> up to 20fps at 96x60 rays.
+          const ms = this.vision.meta.renderMs
+          if (ms > 60) { if (width > 48) width -= 16; delay = 100 }
+          else if (ms > 30) delay = 80
+          else if (ms > 18) delay = 66
+          else if (ms < 12 && width < 96) width += 16
+        } catch (e) { log('[java] vision error', e.message); delay = 200 }
+      }
+      this.visionTimer = setTimeout(tick, delay)
     }
     tick()
-    this.visionTimer = setInterval(tick, 100)
   }
 
   stopVision () {
-    if (this.visionTimer) { clearInterval(this.visionTimer); this.visionTimer = null }
+    if (this._visionStop) { this._visionStop(); this._visionStop = null }
+    if (this.visionTimer) { clearTimeout(this.visionTimer); this.visionTimer = null }
   }
 
   // Turn toward the nearest thing of a kind that is actually visible
