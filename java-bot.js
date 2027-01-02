@@ -327,7 +327,13 @@ class JavaBot {
     this.actionGen = 0 // bumped by each new instruction: latest wins
     this._lastBotChat = null
     this._lastBotChatAt = 0
-    this._chatQueue = null
+    this._chatQueue = [] // FIFO; ack/report must not overwrite each other
+    this._chatTimer = null
+    this.instructionSeq = 0
+    this.activeInstruction = null // {id, command, ack, report, retries}
+    this.pendingInstruction = null // newest instruction wins, never dropped
+    this.instructionRunner = false
+    this.suppressFollowDepth = 0 // composite tasks own movement until done
     this.focusDepth = 0 // >0 while aiming/acting: follow must not look at user
     this.combatBusy = false
     this.scout = null // live village/lava-lake exploration state for /status
@@ -419,7 +425,13 @@ class JavaBot {
       log('[java] SPAWNED at', JSON.stringify(bot.entity?.position), 'version=', bot.version)
       this.startSafety()
       if (first) setTimeout(() => this.botChat('こんにちは！Museだよ✨'), 800)
-      if (this.wantFollow && !this.follow) setTimeout(() => { if (this.spawned) this.startFollow() }, 1200)
+      // An instruction received while dead/connecting is kept and run
+      // as soon as the body is back, instead of vanishing.
+      if (this.pendingInstruction) {
+        setTimeout(() => this.runInstructionQueue().catch(e => log('[java] queued instruction error', e.message)), 900)
+      } else if (this.wantFollow && !this.follow) {
+        setTimeout(() => { if (this.spawned && !this.pendingInstruction && !this.activeInstruction) this.startFollow() }, 1200)
+      }
     })
     bot.on('chat', (from, message) => {
       log('[java] chat:', from, message)
@@ -444,6 +456,16 @@ class JavaBot {
       this.lastDeathAt = Date.now()
       log('[java] died, respawning')
       this.stopCombat('died')
+      // Death interrupts the body, not the user's instruction. If no
+      // newer instruction replaced it, retry the same job after
+      // respawn (preparation restarts from the empty inventory).
+      const active = this.activeInstruction
+      if (active && !this.pendingInstruction && active.retries < 2 &&
+          !/^(stop|follow stop|quit|sleep)$/.test(active.command)) {
+        active.retries++
+        this.pendingInstruction = active
+        this.cancelCurrent('died; instruction kept for respawn')
+      }
       setTimeout(() => { try { bot.respawn() } catch {} }, 1000)
     })
     bot.on('kicked', (reason) => {
@@ -463,6 +485,10 @@ class JavaBot {
       this.note('end ' + String(reason || ''))
       if (this.phase === 'spawned' || this.phase === 'connecting') this.phase = 'disconnected'
       const wasFollowing = this.follow
+      if (this.activeInstruction && !this.pendingInstruction && this.activeInstruction.retries < 2) {
+        this.activeInstruction.retries++
+        this.pendingInstruction = this.activeInstruction
+      }
       this.clearTimers()
       if (wasFollowing) this.wantFollow = true
       if (this.bot === bot) this.bot = null
@@ -926,8 +952,11 @@ class JavaBot {
   }
 
   startFollow () {
-    this.follow = true
     this.wantFollow = true
+    // Nested preparation steps (chop/mine/craft) must not restart
+    // follow in the middle of a composite instruction.
+    if (this.suppressFollowDepth > 0) return 'follow deferred until task done'
+    this.follow = true
     if (this.followTimer) clearInterval(this.followTimer)
     let tick = 0
     this.followTimer = setInterval(async () => {
@@ -2302,6 +2331,7 @@ class JavaBot {
   // out waiting for updateSlot through ViaVersion on this server and
   // eats materials, so planks/table are done by hand here.
   async manualCraft (ingredientRe, gridSlots) {
+    const gen = this.actionGen
     const bot = this.bot
     // Return anything left in the crafting grid first.
     for (const slot of [1, 2, 3, 4]) {
@@ -2312,6 +2342,7 @@ class JavaBot {
       if (empty !== null) await this.mouseClickSlot(empty, 0, 0)
       await sleep(200)
     }
+    if (gen !== this.actionGen) return null
     const ing = bot.inventory.items().find(i => ingredientRe.test(i.name))
     if (!ing) return null
     await this.mouseClickSlot(ing.slot, 0, 0) // pick up stack
@@ -2377,6 +2408,31 @@ class JavaBot {
       }
       return this.countById(id) >= need
     }
+    // Raw materials are gathered, not treated as missing recipes.
+    // This is what lets "stone sword" from an empty inventory become:
+    // chop -> table -> wooden pickaxe -> mine cobble -> sword.
+    if (/^(cobblestone|cobbled_deepslate|stone)$/.test(name)) {
+      const haveStone = () => this.countItem(/^(cobblestone|cobbled_deepslate)$/)
+      if (haveStone() < need) {
+        const prep = await this.ensurePickaxe(1, this.actionGen)
+        log('[java] craft ensure stone pickaxe prep:', prep)
+        if (prep.ok && haveStone() < need) {
+          const r = await this.doMine(need - haveStone())
+          log('[java] craft ensure stone mine:', r)
+        }
+      }
+      return haveStone() >= need
+    }
+    if (/(_log|_stem)$/.test(name)) {
+      if (this.countById(id) < need) await this.doChop(need - this.countById(id))
+      return this.countById(id) >= need
+    }
+    if (name === 'coal' || name === 'charcoal') {
+      if (this.countItem(/^(coal|charcoal)$/) < need) {
+        await this.doGather('coal', need - this.countItem(/^(coal|charcoal)$/))
+      }
+      return this.countItem(/^(coal|charcoal)$/) >= need
+    }
     // Generic prerequisite (stick, etc.): craft it, recursively.
     const before = this.countById(id)
     const r = await this.doCraftInternal(name, depth + 1)
@@ -2411,6 +2467,7 @@ class JavaBot {
   // clicks, following the recipe shape. bot.craft() times out through
   // ViaVersion on this server, so clicks are done by hand with waits.
   async manualCraftRecipe (recipe, useTable) {
+    const gen = this.actionGen
     const bot = this.bot
     const window = useTable ? await this.openCraftingTable() : bot.inventory
     if (!window) return null
@@ -2443,6 +2500,7 @@ class JavaBot {
         byId.get(pl.id).push(pl)
       }
       for (const [id, pls] of byId) {
+        if (gen !== this.actionGen) throw new Error('interrupted by newer instruction')
         const source = window.findInventoryItem(id, null)
         if (!source) throw new Error(`missing ingredient ${this.itemNameById(id)}`)
         const sourceSlot = source.slot
@@ -2456,6 +2514,7 @@ class JavaBot {
         }
         if (window.selectedItem) { await this.mouseClickSlot(sourceSlot, 0, 0); await sleep(250) }
       }
+      if (gen !== this.actionGen) throw new Error('interrupted by newer instruction')
       let result = null
       for (let i = 0; i < 10; i++) {
         result = window.slots[0]
@@ -2500,13 +2559,27 @@ class JavaBot {
       return `not enough materials for ${name}: ` +
         missing.map(d => `${this.itemNameById(d.id)} ${this.countById(d.id)}/${-d.count}`).join(', ')
     }
-    const tableNearby = Boolean(this.bot.findBlock({
+    const needsTable = Boolean(recipe.requiresTable ||
+      (recipe.inShape && (recipe.inShape.length > 2 || recipe.inShape.some(r => r.length > 2))))
+    let tableNearby = Boolean(this.bot.findBlock({
       matching: this.bot.registry?.blocksByName?.crafting_table?.id, maxDistance: 24
     }))
-    const useTable = Boolean(recipe.requiresTable || tableNearby ||
-      (recipe.inShape && (recipe.inShape.length > 2 || recipe.inShape.some(r => r.length > 2))))
+    if (needsTable && !tableNearby && this.countItem(/^crafting_table$/) < 1) {
+      const r = await this.doCraft('crafting_table')
+      log('[java] craft ensure table:', r)
+      tableNearby = Boolean(this.bot.findBlock({
+        matching: this.bot.registry?.blocksByName?.crafting_table?.id, maxDistance: 24
+      }))
+    }
+    const useTable = Boolean(needsTable || tableNearby)
     const made = await this.manualCraftRecipe(recipe, useTable)
     if (!made) return `manual craft failed for ${name} (no result${useTable ? ', table' : ''})`
+    // Show the result in hand for tools/weapons so completion is
+    // visible in-world, not only in chat.
+    if (/(_sword|_pickaxe|_axe|_shovel|_hoe|bow|shield)$/.test(made.name)) {
+      const item = this.bot.inventory.items().find(i => i.name === made.name)
+      if (item) { try { await this.selectItem(item, 'hand') } catch {} }
+    }
     return `crafted ${made.name} x${made.count}${useTable ? ' at crafting table' : ''}`
   }
 
@@ -2515,11 +2588,15 @@ class JavaBot {
   async doCraft (name) {
     const alias = {
       table: 'crafting_table', '作業台': 'crafting_table', planks: null,
-      '棒': 'stick', '木のツルハシ': 'wooden_pickaxe', pickaxe: 'wooden_pickaxe'
+      '棒': 'stick', '木のツルハシ': 'wooden_pickaxe',
+      sword: this.countItem(/^(cobblestone|cobbled_deepslate)$/) >= 2 ? 'stone_sword' : 'wooden_sword',
+      pickaxe: this.countItem(/^(cobblestone|cobbled_deepslate)$/) >= 3 ? 'stone_pickaxe' : 'wooden_pickaxe',
+      axe: this.countItem(/^(cobblestone|cobbled_deepslate)$/) >= 3 ? 'stone_axe' : 'wooden_axe'
     }
     const target = alias[name] !== undefined ? alias[name] : name
-    const wasFollowing = this.follow
-    if (wasFollowing) this.stopFollow()
+    const wasFollowing = this.follow || this.wantFollow
+    if (this.follow) this.stopFollow()
+    this.suppressFollowDepth++
     try {
       if (target === 'crafting_table') {
         if (this.countItem(/_planks$/) < 4) {
@@ -2542,8 +2619,9 @@ class JavaBot {
     } catch (e) {
       return `craft failed: ${e.message}`
     } finally {
+      this.suppressFollowDepth = Math.max(0, this.suppressFollowDepth - 1)
       this.windowOpen = Boolean(this.openWindow)
-      if (wasFollowing && this.spawned) this.startFollow()
+      if (wasFollowing && this.spawned && !this.pendingInstruction) this.startFollow()
     }
   }
 
@@ -2914,28 +2992,52 @@ class JavaBot {
     return dug
   }
 
-  // Rate-limited Minecraft chat: never spam (spam got the user kicked).
-  // Same text within 10s is dropped; minimum 2.5s between messages;
-  // only the latest queued message is kept.
-  botChat (text) {
+  // Rate-limited Minecraft chat: never spam (spam got the user kicked),
+  // but never silently overwrite an ack with a report either. Messages
+  // are FIFO with a 1.6s gap; exact duplicates already queued/sent in
+  // the last 4s are coalesced. Priority messages (ack/report) jump
+  // ahead of greetings, while keeping their relative order.
+  botChat (text, priority = false) {
     const t = String(text || '').slice(0, 100)
-    if (!t || !this.bot) return
+    if (!t) return
     const now = Date.now()
-    if (t === this._lastBotChat && now - this._lastBotChatAt < 10000) return
-    const wait = 2500 - (now - this._lastBotChatAt)
-    if (wait > 0) {
-      this._chatQueue = t
-      if (!this._chatTimer) {
-        this._chatTimer = setTimeout(() => {
-          this._chatTimer = null
-          const q = this._chatQueue; this._chatQueue = null
-          if (q) this.botChat(q)
-        }, wait)
-      }
+    if (t === this._lastBotChat && now - this._lastBotChatAt < 4000) return
+    if (this._chatQueue.some(q => q.text === t)) return
+    const entry = { text: t, priority: Boolean(priority), at: now }
+    if (priority) {
+      const firstNormal = this._chatQueue.findIndex(q => !q.priority)
+      if (firstNormal === -1) this._chatQueue.push(entry)
+      else this._chatQueue.splice(firstNormal, 0, entry)
+    } else {
+      this._chatQueue.push(entry)
+    }
+    // Bound the queue without dropping the newest ack/report.
+    while (this._chatQueue.length > 8) {
+      const drop = this._chatQueue.findIndex(q => !q.priority)
+      this._chatQueue.splice(drop === -1 ? 0 : drop, 1)
+    }
+    this.pumpBotChat()
+  }
+
+  pumpBotChat () {
+    if (this._chatTimer || !this._chatQueue.length) return
+    if (!this.bot || !this.spawned) {
+      // Keep ack/report until respawn/rejoin instead of losing them.
+      this._chatTimer = setTimeout(() => { this._chatTimer = null; this.pumpBotChat() }, 1000)
       return
     }
-    this._lastBotChat = t; this._lastBotChatAt = now
-    try { this.bot.chat(t) } catch {}
+    const wait = Math.max(0, 1600 - (Date.now() - this._lastBotChatAt))
+    if (wait > 0) {
+      this._chatTimer = setTimeout(() => { this._chatTimer = null; this.pumpBotChat() }, wait)
+      return
+    }
+    const entry = this._chatQueue.shift()
+    this._lastBotChat = entry.text
+    this._lastBotChatAt = Date.now()
+    try { this.bot.chat(entry.text) } catch {}
+    if (this._chatQueue.length) {
+      this._chatTimer = setTimeout(() => { this._chatTimer = null; this.pumpBotChat() }, 1600)
+    }
   }
 
   // New instruction cancels whatever long action was running.
@@ -2947,58 +3049,101 @@ class JavaBot {
     return this.actionGen
   }
 
-  // In-game chat instructions from renmaru0318: parse Japanese, act,
-  // and reply briefly in Minecraft chat.
+  // In-game chat instructions from renmaru0318. Thinking/execution is
+  // the point; the ack is only proof of receipt. Every message gets an
+  // immediate ack, the newest job replaces older work, and a job that
+  // arrives while busy/dead/connecting is kept in pendingInstruction
+  // until the runner can actually start it.
   async handleChatInstruction (from, message) {
     const sender = String(from || '').replace(/^\./, '')
     if (sender !== 'renmaru0318') return
     const parsed = parseChatInstruction(message)
-    if (!parsed) return
     const now = Date.now()
     if (this._lastChatInstr === message && now - (this._lastChatInstrAt || 0) < 800) return
     this._lastChatInstr = message; this._lastChatInstrAt = now
-    log('[java] chat instruction:', message, '->', parsed.command || parsed.reply)
-    if (parsed.command) this.cancelCurrent('new chat instruction: ' + message)
+    log('[java] chat instruction:', message, '->', parsed.command || parsed.reply || 'unknown')
     if (parsed.reply) {
-      this.botChat(parsed.reply)
+      this.botChat(parsed.reply, true)
       return
     }
-    if (parsed.command === '__see__') {
-      this.botChat(this.describeSurroundings())
-      return
+    const job = {
+      id: ++this.instructionSeq,
+      message: String(message || ''),
+      command: parsed.command,
+      ack: parsed.ack || '了解！やるね！',
+      report: Boolean(parsed.report),
+      retries: 0,
+      receivedAt: now
     }
-    if (parsed.command === '__summary__') {
-      this.botChat(this.summary())
-      return
+    // Ack first, before cancelling/queueing, so receipt is visible
+    // even if the previous task takes a moment to unwind.
+    this.botChat(job.ack, true)
+    this.pendingInstruction = job
+    this.cancelCurrent('new chat instruction: ' + message)
+    this.runInstructionQueue().catch(e => log('[java] instruction queue error', e.message))
+  }
+
+  async runInstructionQueue () {
+    if (this.instructionRunner) return
+    this.instructionRunner = true
+    try {
+      while (this.pendingInstruction) {
+        // Keep the job in pendingInstruction until a living body can
+        // actually start it (death/respawn/rejoin/deploy gaps).
+        if (!this.spawned || !this.bot?.entity || (this.bot.health != null && this.bot.health <= 0)) {
+          setTimeout(() => this.runInstructionQueue().catch(() => {}), 2000)
+          break
+        }
+        const job = this.pendingInstruction
+        this.pendingInstruction = null
+        this.activeInstruction = job
+        let result
+        try {
+          result = await this.executeChatJob(job)
+        } catch (e) {
+          result = `error: ${e.message}`
+        }
+        log('[java] chat instruction result:', job.message, '->', result)
+        const retryQueued = Boolean(this.pendingInstruction && this.pendingInstruction.id === job.id)
+        const superseded = Boolean(this.pendingInstruction && this.pendingInstruction.id !== job.id)
+        if (this.activeInstruction?.id === job.id) this.activeInstruction = null
+        if (!superseded && !retryQueued && job.report) {
+          this.botChat(describeInstructionResult(job, result), true)
+        }
+        if (!superseded && !retryQueued && this.spawned && !this.pendingInstruction &&
+            !/^(stop|follow stop|quit|sleep)$/.test(job.command)) {
+          this.startFollow()
+        }
+      }
+    } finally {
+      this.instructionRunner = false
+      if (this.pendingInstruction && this.spawned) {
+        setTimeout(() => this.runInstructionQueue().catch(() => {}), 50)
+      }
     }
+  }
+
+  async executeChatJob (job) {
+    const parsed = job
+    if (parsed.command === '__see__') return this.describeSurroundings()
+    if (parsed.command === '__summary__') return this.summary()
     if (parsed.command === '__inventory__') {
-      const inv = this.inventoryList().map(i => `${i.name}x${i.count}`).join(' ') || '何も持ってないよ'
-      this.botChat(inv)
-      return
+      return this.inventoryList().map(i => `${i.name}x${i.count}`).join(' ') || '何も持ってないよ'
     }
     if (parsed.command === '__look_right__' || parsed.command === '__look_left__') {
       const dir = parsed.command === '__look_right__' ? -1 : 1
-      try {
-        await this.bot.look(this.bot.entity.yaw + dir * Math.PI / 2, this.bot.entity.pitch, false)
-        this.botChat(parsed.ack)
-      } catch {}
-      return
+      await this.bot.look(this.bot.entity.yaw + dir * Math.PI / 2, this.bot.entity.pitch, false)
+      return parsed.ack
     }
     if (parsed.command === '__rejoin__') {
-      this.botChat('入り直すね！')
       const target = this.target
       setTimeout(() => {
         this.disconnect('chat rejoin')
         setTimeout(() => { this.manualDisconnect = false; try { this.connect(target) } catch {} }, 3000)
       }, 500)
-      return
+      return '入り直すね！'
     }
-    this.botChat(parsed.ack || '了解！')
-    const result = await this.handleCommand(parsed.command)
-    log('[java] chat instruction result:', result)
-    if (parsed.report) {
-      this.botChat(String(result))
-    }
+    return await this.handleCommand(parsed.command)
   }
 
   inventoryList () {
@@ -3030,10 +3175,14 @@ class JavaBot {
     // or ongoing states (combat/move/swim/flee/guard/sleep) that own
     // the keys until they finish -- combat resumes follow on ending.
     const line = String(raw || '').trim()
+    const gen = this.actionGen
     const noFollow = /^(stop|follow stop|quit|sleep|guard on|combat start.*|move .*|swim.*|flee.*|sneak on|key .*|status|entities.*|inventory|see|look around|dragon.*)$/.test(line)
     const done = (v) => {
+      // A superseded task finishing late must not overwrite the new
+      // instruction's state or restart follow over it.
+      if (gen !== this.actionGen) return v
       this.lastAction = String(v).slice(0, 200)
-      if (!noFollow && this.spawned && !this.windowOpen) this.startFollow()
+      if (!noFollow && this.spawned && !this.windowOpen && !this.pendingInstruction) this.startFollow()
       return v
     }
     try {
@@ -3257,6 +3406,15 @@ class JavaBot {
       lastKnockback: this.lastKnockback,
       reconnects: this.reconnects,
       lastAction: this.lastAction,
+      activeInstruction: this.activeInstruction ? {
+        id: this.activeInstruction.id, message: this.activeInstruction.message,
+        command: this.activeInstruction.command, retries: this.activeInstruction.retries
+      } : null,
+      pendingInstruction: this.pendingInstruction ? {
+        id: this.pendingInstruction.id, message: this.pendingInstruction.message,
+        command: this.pendingInstruction.command, retries: this.pendingInstruction.retries
+      } : null,
+      queuedBotChat: this._chatQueue.map(q => q.text),
       scout: this.scout,
       summary: this.summary(),
       lastError: this.lastError,
@@ -3289,6 +3447,80 @@ function probeJava (host, port) {
   })
 }
 
+// Normalize Japanese spelling variation before intent matching:
+// full/half width, katakana->hiragana, punctuation/spaces, long-vowel
+// marks, and common kanji readings. Both the message and every
+// keyword pass through this, so 石の剣作って / いしのけんつくって /
+// イシノケンツクッテ all become the same intent.
+function normalizeJapanese (raw) {
+  let t = String(raw || '').normalize('NFKC').toLowerCase()
+  t = t.replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+  const readings = [
+    ['作業台', 'さぎょうだい'], ['持ち物', 'もちもの'], ['食べ物', 'たべもの'],
+    ['溶岩湖', 'ようがんこ'], ['溶岩', 'ようがん'], ['洞窟', 'どうくつ'],
+    ['石炭', 'せきたん'], ['丸石', 'まるいし'], ['木材', 'もくざい'],
+    ['食料', 'しょくりょう'], ['座標', 'ざひょう'], ['体力', 'たいりょく'],
+    ['景色', 'けしき'], ['攻撃', 'こうげき'], ['採掘', 'さいくつ'],
+    ['伐採', 'ばっさい'], ['再接続', 'さいせつぞく'], ['無視', 'むし'],
+    ['作成', 'さくせい'], ['前進', 'ぜんしん'], ['解除', 'かいじょ'],
+    ['何', 'なに'], ['木', 'き'], ['石', 'いし'], ['鉄', 'てつ'],
+    ['銅', 'どう'], ['金', 'きん'], ['剣', 'けん'], ['斧', 'おの'],
+    ['村', 'むら'], ['棒', 'ぼう'], ['肉', 'にく'], ['作', 'つく'],
+    ['掘', 'ほ'], ['集', 'あつ'], ['探', 'さが'], ['見', 'み'],
+    ['向', 'む'], ['倒', 'たお'], ['戦', 'たたか'], ['止', 'と'],
+    ['待', 'ま'], ['来', 'き'], ['行', 'い'], ['食', 'た'],
+    ['寝', 'ね'], ['泳', 'およ'], ['逃', 'に'], ['置', 'お'],
+    ['使', 'つか'], ['拾', 'ひろ'], ['落', 'お'], ['振', 'ふ'],
+    ['跳', 'と'], ['上', 'うえ'], ['下', 'した'], ['右', 'みぎ'],
+    ['左', 'ひだり'], ['後', 'うしろ'], ['前', 'まえ'], ['立', 'た'],
+    ['俺', 'おれ'], ['欲', 'ほ'], ['取', 'と'], ['持', 'も']
+  ]
+  for (const [kanji, kana] of readings) t = t.split(kanji).join(kana)
+  t = t.replace(/を/g, '')
+  t = t.replace(/[ー〜~・･\s　、。！？!?.,:：;；「」『』()（）[\]【】]/g, '')
+  t = t.replace(/ください|お願いします|おねがいします|お願い|おねがい|ちょうだい/g, 'ちょうだい')
+  t = t.replace(/してほしい|して欲しい/g, 'して')
+  return t
+}
+
+const CRAFT_ITEMS = [
+  ['stone_sword', '石の剣', ['いしのけん', 'いしけん', 'stone_sword', 'stonesword']],
+  ['wooden_sword', '木の剣', ['きのけん', 'もくけん', 'wooden_sword']],
+  ['iron_sword', '鉄の剣', ['てつのけん', 'てつけん', 'iron_sword']],
+  ['stone_pickaxe', '石のツルハシ', ['いしのつるはし', 'いしつるはし', 'stone_pickaxe']],
+  ['wooden_pickaxe', '木のツルハシ', ['きのつるはし', 'もくつるはし', 'wooden_pickaxe']],
+  ['iron_pickaxe', '鉄のツルハシ', ['てつのつるはし', 'てつつるはし', 'iron_pickaxe']],
+  ['stone_axe', '石の斧', ['いしのおの', 'いしおの', 'stone_axe']],
+  ['wooden_axe', '木の斧', ['きのおの', 'もくおの', 'wooden_axe']],
+  ['crafting_table', '作業台', ['さぎょうだい', 'crafting_table', 'craftingtable']],
+  ['stick', '棒', ['ぼう', 'stick']],
+  ['torch', '松明', ['たいまつ', 'torch']],
+  ['chest', 'チェスト', ['ちぇすと', 'chest']],
+  ['furnace', 'かまど', ['かまど', 'furnace']],
+  ['shield', '盾', ['たて', 'shield']],
+  ['bow', '弓', ['ゆみ', 'bow']],
+  ['sword', '剣', ['けん', 'sword']],
+  ['pickaxe', 'ツルハシ', ['つるはし', 'pickaxe']],
+  ['axe', '斧', ['おの', 'axe']]
+]
+
+function describeInstructionResult (job, result) {
+  const r = String(result || '')
+  const crafted = r.match(/crafted ([a-z_]+) x([0-9]+)/)
+  if (crafted) {
+    const found = CRAFT_ITEMS.find(([key]) => key === crafted[1])
+    return `${found ? found[1] : crafted[1]}できたよ！手に持ってるよ✨`
+  }
+  if (/interrupted/.test(r)) return '新しい指示に切り替えたよ！'
+  if (/not enough materials/.test(r)) return `材料が足りなくて作れなかったよ… ${r}`
+  if (/manual craft failed|craft failed/.test(r)) return `作るのに失敗したよ… ${r}`
+  if (/no hostile mob within 5m/.test(r)) return '近くにモンスターはいないよ！'
+  if (/dropped everything/.test(r)) return '持ち物を全部落としたよ！'
+  if (/^dropped /.test(r)) return '落としたよ！'
+  if (/nothing to drop|nothing in hand/.test(r)) return '落とすものがなかったよ！'
+  return r.slice(0, 100)
+}
+
 // Parse a Japanese in-game chat instruction into a bot command / reply.
 function parseChatInstruction (raw) {
   const t = String(raw || '').trim()
@@ -3303,15 +3535,20 @@ function parseChatInstruction (raw) {
       }
     } catch {}
   }
-  const num = (t.match(/([0-9]+)\s*個/) || [])[1]
-  const has = (...words) => words.some(w => t.includes(w))
+  const n = normalizeJapanese(t)
+  const num = (t.match(/([0-9]+)\s*個/) || n.match(/([0-9]+)こ/) || [])[1]
+  const has = (...words) => words.some(w => n.includes(normalizeJapanese(w)))
   if (has('こんにちは', 'やっほー', 'おはよう', 'こんばんは')) return { reply: 'こんにちは！Museだよ✨' }
   if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/洞窟行って鉄掘ってきて/村か溶岩湖探してきて/食料探してきて/倒して/止まって とか言ってね！' }
-  if (has('何が見える', 'なにが見える', '見えるもの', '景色', 'けしき')) return { command: '__see__', ack: null }
+  if (has('何が見える', 'なにが見える', '見えるもの', '景色', 'けしき')) return { command: '__see__', ack: '周りを見るね！', report: true }
   if (has('木を見て', '木みて', '木の方見て')) return { command: 'lookat log', ack: '木を見るね！', report: true }
   if (has('モンスター見て', 'モブ見て')) return { command: 'lookat mob', ack: 'モンスターを見るね！', report: true }
-  if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: null }
-  if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: null }
+  if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: '状態を見るね！', report: true }
+  if ((has('持ち物', 'もちもの', '全部', 'ぜんぶ', 'アイテム') && has('落として', 'おとして', 'ドロップ', '捨てて', 'すてて')) ||
+      has('全部落として', 'ぜんぶおとして')) {
+    return { command: 'drop all', ack: '持ち物を全部落とすね！', report: true }
+  }
+  if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: '持ち物を見るね！', report: true }
   if (has('スニークやめて', 'スニークカイジョ', 'スニーク解除', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
   if (has('上見て', 'うえみて', '上向いて', 'うえむいて')) return { command: 'look 0 60', ack: '上見たよ！' }
   if (has('下見て', 'したみて', '下向いて', 'したむいて')) return { command: 'look 0 -60', ack: '下見たよ！' }
@@ -3326,6 +3563,21 @@ function parseChatInstruction (raw) {
       command: 'scout village-lava',
       ack: '村か溶岩湖を探しに行きます。見つけたら座標をお知らせしますね。',
       report: true
+    }
+  }
+  // Crafting intent, inferred from item + any make/want wording (or a
+  // bare item name). This must run before gathering: 「鉄の剣ほしい」
+  // is a sword request, not an iron-mining errand.
+  const craftVerb = has('つくって', 'つくれ', 'つくる', '作成', 'クラフト', 'ほしい', 'ちょうだい', 'やっといて', '作って')
+  for (const [key, label, words] of CRAFT_ITEMS) {
+    if (!has(...words)) continue
+    const bareItem = words.some(w => n === normalizeJapanese(w))
+    if (craftVerb || bareItem) {
+      return {
+        command: `craft ${key}`,
+        ack: `${label}作るね！材料から集めるよ🛠️`,
+        report: true
+      }
     }
   }
   // Gathering errands (before follow/generic dig: 「鉄掘って来て」
@@ -3352,7 +3604,7 @@ function parseChatInstruction (raw) {
     if (has('食料', 'しょくりょう', '食べ物', 'たべもの', 'ごはん', '肉', 'にく')) {
       return { command: `gather food${num ? ' ' + num : ''}`, ack: '食料を探してくるね！', report: true }
     }
-    if (has('木材', 'もくざい') || (has('木') && has('集めて', 'あつめて', '持ってき', 'もってき'))) {
+    if (has('木材', 'もくざい', 'きあつめて', 'きもってき', 'きをあつめて', 'きをもってき')) {
       return { command: `gather wood${num ? ' ' + num : ''}`, ack: '木を集めてくるね！', report: true }
     }
     if (has('丸石', 'まるいし') || (has('石') && has('集めて', 'あつめて', '持ってき', 'もってき'))) {
@@ -3362,8 +3614,8 @@ function parseChatInstruction (raw) {
   if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
   if (has('ついてきて', 'ついてこい', 'こっちきて', 'こっち来て', '来て')) return { command: 'follow start', ack: 'ついて行くね！' }
   if (has('こっち向いて', 'こっちむいて', 'こっち見て', 'こっちみて', '俺見て', 'おれみて')) return { command: 'look player', ack: 'こっち向いたよ！' }
-  if (has('木掘って', '木を掘って', '木ほって', '木をほって', '伐採') || /木を?[0-9]+個(掘って|ほって)/.test(t)) return { command: `chop ${num || 3}`, ack: '木を掘るね！', report: true }
-  if (has('石掘って', '石を掘って', '石ほって', '石をほって', '採掘') || /石を?[0-9]+個(掘って|ほって)/.test(t)) return { command: `mine stone ${num || 3}`, ack: '石を掘るね！', report: true }
+  if (has('木掘って', '木を掘って', '木ほって', '木をほって', '伐採') || /き[0-9]+こほって/.test(n)) return { command: `chop ${num || 3}`, ack: '木を掘るね！', report: true }
+  if (has('石掘って', '石を掘って', '石ほって', '石をほって', '採掘') || /いし[0-9]+こほって/.test(n)) return { command: `mine stone ${num || 3}`, ack: '石を掘るね！', report: true }
   if (has('倒して', 'たおして', 'モンスター', '戦って', 'たたかって', '攻撃')) return { command: 'combat start', ack: '倒しに行くね！', report: true }
   if (has('作業台作って', '作業台つくって')) return { command: 'craft crafting_table', ack: '作業台作るね！', report: true }
   if (has('作業台置いて', '作業台おいて')) return { command: 'placeitem crafting_table', ack: '作業台置くね！', report: true }
@@ -3387,7 +3639,7 @@ function parseChatInstruction (raw) {
   if (has('アイテムちょうだい', 'ちょうだい')) return { command: 'drop', ack: 'はい、どうぞ！' }
   if (has('逃げて', 'にげて')) return { command: 'flee 3', ack: '逃げるね！' }
   if (has('抜けて入って', 'ぬけてはいって', '入り直して', 'はいりなおして', '再接続')) return { command: '__rejoin__', ack: '入り直すね！' }
-  return null
+  return { reply: '聞こえてるよ！その言い方はまだ動きに結び付けられないけど、作る・掘る・ついてきて、みたいに言ってくれたらやるね😊' }
 }
 
 function faceVector (face) {
@@ -3401,7 +3653,7 @@ function roundPos (p) { return { x: round1(p.x), y: round1(p.y), z: round1(p.z) 
 function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 
 module.exports = {
-  JavaBot, probeJava, parseChatInstruction, ORES,
+  JavaBot, probeJava, parseChatInstruction, normalizeJapanese, describeInstructionResult, ORES,
   scoutDirection, clusterSurfaceLava, evaluateVillageEvidence, findWalkPath,
   lookTurnPlan, easeOutCubic
 }
