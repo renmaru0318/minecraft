@@ -369,6 +369,7 @@ class JavaBot {
     this.pendingInstruction = null // newest instruction wins, never dropped
     this.instructionRunner = false
     this.suppressFollowDepth = 0 // composite tasks own movement until done
+    this.navigationDepth = 0 // doGoto owns WASD; follow must not clear W
     this.focusDepth = 0 // >0 while aiming/acting: follow must not look at user
     this.combatBusy = false
     this.scout = null // live village/lava-lake exploration state for /status
@@ -1040,7 +1041,7 @@ class JavaBot {
       if (!this.spawned || !this.follow) return
       // While fighting or aiming/acting, never look at (or walk toward)
       // the user: the target owns the view until the action is done.
-      if (this.combat || this.focusDepth > 0) return
+      if (this.combat || this.focusDepth > 0 || this.navigationDepth > 0) return
       if (this.windowOpen) {
         // A window (crafting table etc.) is open: do not come closer.
         this.holdKey('w', false); this.holdKey('ctrl', false); this.holdKey('space', false)
@@ -1262,22 +1263,31 @@ class JavaBot {
   // "Chop N logs": repeatedly find the nearest log, walk to it, dig it,
   // until N logs are dug, then come back near the user.
   // Walk over nearby dropped items to pick them up.
-  async pickupNearby (maxDist = 16) {
+  async pickupNearby (maxDist = 16, { includeRecent = false } = {}) {
     let picked = 0
-    for (let i = 0; i < 8 && this.spawned; i++) {
+    const attempted = new Set()
+    for (let i = 0; i < 12 && this.spawned; i++) {
       const items = Object.values(this.bot.entities || {})
-        .filter(e => e && e.name === 'item' && e.position &&
+        .filter(e => e && e.name === 'item' && e.position && !attempted.has(e.id) &&
           this.bot.entity.position.distanceTo(e.position) <= maxDist &&
-          !(this.recentDrops || []).some(q => Date.now() - q.at < 120000 &&
-            Math.hypot(q.x - e.position.x, q.z - e.position.z) < 2))
+          (includeRecent || !(this.recentDrops || []).some(q => Date.now() - q.at < 120000 &&
+            Math.hypot(q.x - e.position.x, q.z - e.position.z) < 2)))
         .sort((a, b) => this.bot.entity.position.distanceTo(a.position) - this.bot.entity.position.distanceTo(b.position))
       if (!items.length) break
+      const item = items[0]
+      attempted.add(item.id)
       const before = this.bot.inventory.items().reduce((a, x) => a + x.count, 0)
-      await this.doGoto(items[0].position.x, items[0].position.y, items[0].position.z, 0.6)
-      await sleep(500)
+      await this.doGoto(item.position.x, item.position.y, item.position.z, 0.45)
+      // Walk through the exact drop position; standing merely near it
+      // can leave the stack just outside pickup range.
+      if (this.bot.entities?.[item.id]) {
+        await this.doGoto(item.position.x, item.position.y, item.position.z, 0.2)
+      }
+      await sleep(600)
       const after = this.bot.inventory.items().reduce((a, x) => a + x.count, 0)
       if (after > before) picked += after - before
-      else break
+      // If this stack is unreachable/despawned, try the next one rather
+      // than giving up on every dropped item.
     }
     return picked
   }
@@ -2381,40 +2391,82 @@ class JavaBot {
 
 
   async doGoto (x, y, z, tolerance = 1.2) {
-    // Simple straight-line walk (no pathfinding yet): face the point and
-    // walk until close or timeout. Terrain-aware pathing is a later step.
+    // Terrain-aware local navigation. A* over loaded blocks only picks
+    // waypoints; movement itself is still virtual W/A/D/Ctrl/Space and
+    // mouse look. Replan as chunks/terrain change or when progress
+    // stalls. navigationDepth stops the follow timer (which clears W
+    // when renren is absent) from cancelling this movement every tick.
     const Vec3 = require('vec3')
     const goal = new Vec3(x, y, z)
     const gen = this.actionGen
-    const deadline = Date.now() + 60000
-    this.holdKey('w', true)
+    const initialFlat = Math.hypot(goal.x - this.bot.entity.position.x,
+      goal.z - this.bot.entity.position.z)
+    const deadline = Date.now() + Math.max(45000, Math.min(150000, initialFlat * 3500))
+    let path = null
+    let waypoint = 0
+    let plannedAt = 0
+    let bestFlat = initialFlat
+    let lastProgressAt = Date.now()
+    let detourUntil = 0
+    let detourSide = 'left'
+    this.navigationDepth++
     try {
       while (Date.now() < deadline && this.spawned && gen === this.actionGen) {
         const me = this.bot.entity.position
         const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
-        if (flat < tolerance) return `arrived near ${x},${y},${z}`
-        await this.smoothLookAt(goal.offset(0, 1.6, 0))
-        this.checkStuck(true)
-        this.applyDetour()
-        if (this.bot.entity.onGround && this.cliffAhead()) {
-          this.holdKey('w', false)
-          if (!this.detour) this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
-          this.applyDetour()
-          await sleep(300)
-          this.holdKey('w', true)
-          continue
+        if (flat < tolerance && Math.abs(goal.y - me.y) < 2.6) {
+          return `arrived near ${x},${y},${z}`
         }
-        this.holdKey('ctrl', flat > 8)
-        const front = this.bot.blockAtCursor(1.2)
-        if (front && this.bot.entity.onGround) this.doJump()
+        if (flat < bestFlat - 0.8) { bestFlat = flat; lastProgressAt = Date.now() }
+        const stalled = Date.now() - lastProgressAt > 5500
+        if (!path || waypoint >= path.length || Date.now() - plannedAt > 5000 || stalled) {
+          path = findWalkPath(
+            pos => this.bot.blockAt(new Vec3(pos.x, pos.y, pos.z)),
+            me, goal)
+          waypoint = 0
+          plannedAt = Date.now()
+          if (stalled) {
+            detourSide = detourSide === 'left' ? 'right' : 'left'
+            detourUntil = Date.now() + 800
+            lastProgressAt = Date.now()
+            bestFlat = flat
+          }
+        }
+        while (path && waypoint < path.length) {
+          const n = path[waypoint]
+          if (Math.hypot(n.x + 0.5 - me.x, n.z + 0.5 - me.z) < 0.55 &&
+              Math.abs(n.y - me.y) < 1.6) waypoint++
+          else break
+        }
+        const node = path && waypoint < path.length ? path[waypoint] : null
+        const target = node
+          ? new Vec3(node.x + 0.5, node.y, node.z + 0.5)
+          : goal
+        await this.smoothLookAt(target.offset(0, 1.6, 0))
+        const feet = this.bot.blockAt(me)
+        const head = this.bot.blockAt(me.offset(0, 1.4, 0))
+        const inWater = feet?.name === 'water' || head?.name === 'water'
+        const detouring = Date.now() < detourUntil
+        this.holdKey('a', detouring && detourSide === 'left')
+        this.holdKey('d', detouring && detourSide === 'right')
+        this.holdKey('w', true)
+        this.holdKey('ctrl', !inWater && !detouring && flat > 9 &&
+          this.bot.entity.onGround && (!node || node.y <= me.y + 0.2))
+        if (inWater) this.holdKey('space', true)
+        else if (this.bot.entity.onGround &&
+          ((node && node.y > me.y + 0.35) || this.bot.blockAtCursor(1.2))) {
+          this.doJump()
+        }
         await sleep(150)
       }
-      return 'goto timed out'
+      return gen !== this.actionGen ? 'goto interrupted' : 'goto timed out'
     } finally {
+      this.navigationDepth = Math.max(0, this.navigationDepth - 1)
       this.holdKey('w', false)
       this.holdKey('ctrl', false)
       this.holdKey('a', false)
       this.holdKey('d', false)
+      this.holdKey('space', false)
       this.detour = null
     }
   }
@@ -3367,7 +3419,7 @@ class JavaBot {
     if (line === 'eat') return this.doEat()
     const craft = line.match(/^craft (\S+)$/)
     if (craft) return this.doCraft(craft[1])
-    if (line === 'pickup') return this.pickupNearby(24).then(n => `picked up ${n} item(s)`)
+    if (line === 'pickup') return this.pickupNearby(32, { includeRecent: true }).then(n => `picked up ${n} item(s)`)
     const placeItem = line.match(/^placeitem (\S+)$/)
     if (placeItem) return this.doPlaceItem(placeItem[1])
     const drop = line.match(/^drop(?: (\S+))?$/)
