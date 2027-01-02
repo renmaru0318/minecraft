@@ -545,11 +545,21 @@ class JavaBot {
     return { dragon, crystals: crystals.length, health: this.bot?.health ?? null }
   }
 
+  async equipBestTool (kind) {
+    const re = kind === 'axe' ? /_axe$/ : kind === 'shovel' ? /_shovel$/ : /_pickaxe$/
+    const tools = this.bot.inventory.items().filter(i => re.test(i.name))
+    if (!tools.length) return
+    const rank = n => n.startsWith('netherite') ? 5 : n.startsWith('diamond') ? 4 : n.startsWith('iron') ? 3 : n.startsWith('stone') ? 2 : 1
+    tools.sort((a, b) => rank(b.name) - rank(a.name))
+    if (this.bot.heldItem?.name !== tools[0].name) { try { await this.bot.equip(tools[0], 'hand') } catch {} }
+  }
+
   async doDig () {
     const block = this.bot.blockAtCursor(4.5)
     if (!block) return 'no block in reach'
     const name = block.name
     try {
+      await this.equipBestTool(/log|planks|wood/.test(name) ? 'axe' : /dirt|sand|gravel/.test(name) ? 'shovel' : 'pickaxe')
       await this.aimAt(block.position.offset(0.5, 0.5, 0.5))
       await this.bot.dig(block)
       return `dug ${name}`
@@ -1562,6 +1572,8 @@ class JavaBot {
     if (line === 'sprint on') { this.setControl('sprint', true); return 'sprint on' }
     if (line === 'sprint off') { this.setControl('sprint', false); return 'sprint off' }
     if (line === 'swing') { this.bot.swingArm(); return 'swung' }
+    if (line === 'use') { try { this.bot.activateItem(); setTimeout(() => { try { this.bot.deactivateItem() } catch {} }, 400) } catch (e) { return 'use failed: ' + e.message } return 'used held item' }
+    if (line === 'come') { const t = this.nearestEntity(null, { playersOnly: true }); return t ? this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z, 2) : 'no player known' }
     if (line === 'attack') return this.doAttack(null)
     const attackFilter = line.match(/^attack (\S+)$/)
     if (attackFilter) return this.doAttack(attackFilter[1])
@@ -1734,6 +1746,14 @@ function parseChatInstruction (raw) {
   if (has('ドア')) return { command: 'door', ack: 'ドア使うね！', report: true }
   if (has('しゃがんで', 'スニーク')) return { command: 'sneak on', ack: 'しゃがんだよ！' }
   if (has('振って', 'ふって', 'パンチ')) return { command: 'swing', ack: 'えい！' }
+  if (has('前進', 'ぜんしん', '前に行って', 'まえにいって')) return { command: 'move forward 2', ack: '前進！' }
+  if (has('後ろに行って', 'うしろにいって', '下がって', 'さがって')) return { command: 'move back 2', ack: '下がるね！' }
+  if (has('右に行って', 'みぎにいって')) return { command: 'move right 2', ack: '右に行くね！' }
+  if (has('左に行って', 'ひだりにいって')) return { command: 'move left 2', ack: '左に行くね！' }
+  if (has('掘って', 'ほって')) return { command: 'dig', ack: '掘るね！', report: true }
+  if (has('置いて', 'おいて')) return { command: 'place', ack: '置くね！', report: true }
+  if (has('使って', 'つかって')) return { command: 'use', ack: '使うね！' }
+  if (has('アイテムちょうだい', 'ちょうだい')) return { command: 'drop', ack: 'はい、どうぞ！' }
   if (has('逃げて', 'にげて')) return { command: 'flee 3', ack: '逃げるね！' }
   if (has('抜けて入って', 'ぬけてはいって', '入り直して', 'はいりなおして', '再接続')) return { command: '__rejoin__', ack: '入り直すね！' }
   return null
