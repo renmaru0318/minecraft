@@ -160,6 +160,9 @@ function createServerClient (bedrock, opts) {
     transport: 'nethernet',
     raknetBackend: 'jsp-raknet',
     skipPing: true,
+    // Default 9s covers ICE gathering + signalling + ICE/DTLS; too
+    // tight on Render free CPU (observed 'Connect timed out').
+    connectTimeout: 60000,
     nethernet: { networkId: 1n, signalling: 'lan' }
   }
   if (mode === 'offline') {
