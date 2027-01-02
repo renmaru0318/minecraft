@@ -1656,8 +1656,8 @@ function parseChatInstruction (raw) {
   if (has('どこにいる', 'どこいる', '体力', 'たいりょく', '元気')) return { command: '__summary__', ack: null }
   if (has('何持って', 'なにもって', 'アイテム見せ', '持ち物')) return { command: '__inventory__', ack: null }
   if (has('スニークやめて', 'スニークカイジョ', 'スニーク解除', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
-  if (has('上見て', 'うえみて', '上向いて', 'うえむいて')) return { command: 'look 0 -60', ack: '上見たよ！' }
-  if (has('下見て', 'したみて', '下向いて', 'したむいて')) return { command: 'look 0 60', ack: '下見たよ！' }
+  if (has('上見て', 'うえみて', '上向いて', 'うえむいて')) return { command: 'look 0 60', ack: '上見たよ！' }
+  if (has('下見て', 'したみて', '下向いて', 'したむいて')) return { command: 'look 0 -60', ack: '下見たよ！' }
   if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
   if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
   if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
