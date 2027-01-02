@@ -55,6 +55,11 @@ function makeSelfSignedIdentity (username) {
 // One pending join at a time; consumed by the next nethernet connect.
 let pending = null
 let installed = false
+const diag = []
+function noteDiag (msg) {
+  diag.push({ at: Date.now(), msg: String(msg).slice(0, 300) })
+  if (diag.length > 40) diag.shift()
+}
 
 function installNetherNetPatch (log = console.log) {
   if (installed) return
@@ -88,6 +93,25 @@ function installNetherNetPatch (log = console.log) {
         // no candidates. Wait for gathering, then send the complete
         // local description with identity re-attached.
         const rtc = self.rtcConnection
+        if (rtc) {
+          diag.length = 0
+          noteDiag(`gathering=${rtc.iceGatheringState} ice=${rtc.iceConnectionState} conn=${rtc.connectionState}`)
+          for (const ev of ['iceconnectionstatechange', 'connectionstatechange', 'icegatheringstatechange', 'signalingstatechange']) {
+            rtc.addEventListener?.(ev, () => {
+              noteDiag(`${ev}: gathering=${rtc.iceGatheringState} ice=${rtc.iceConnectionState} conn=${rtc.connectionState} sig=${rtc.signalingState}`)
+              log('[join-server] rtc', ev, rtc.iceGatheringState, rtc.iceConnectionState, rtc.connectionState)
+            })
+          }
+          rtc.addEventListener?.('icecandidateerror', (e) => noteDiag(`icecandidateerror ${e && (e.errorText || e.message || '')}`))
+          setTimeout(async () => {
+            try {
+              const stats = await rtc.getStats()
+              const rows = []
+              stats.forEach(r => { if (/candidate-pair|local-candidate|remote-candidate|transport/.test(r.type)) rows.push(`${r.type} ${r.state || ''} ${r.nominated ?? ''} req=${r.requestsSent ?? ''} resp=${r.responsesReceived ?? ''} ${r.ip || r.address || ''}:${r.port || ''} ${r.candidateType || ''}`) })
+              noteDiag('stats: ' + rows.join(' | '))
+            } catch (e) { noteDiag('stats failed ' + (e && e.message)) }
+          }, 12000)
+        }
         if (rtc && rtc.iceGatheringState !== 'complete') {
           await Promise.race([
             new Promise(resolve => {
@@ -176,4 +200,4 @@ function createServerClient (bedrock, opts) {
   return bedrock.createClient(clientOpts)
 }
 
-module.exports = { makeSelfSignedIdentity, uuidV3, installNetherNetPatch, probeServer, createServerClient }
+module.exports = { makeSelfSignedIdentity, uuidV3, installNetherNetPatch, probeServer, createServerClient, getJoinDiag: () => diag }

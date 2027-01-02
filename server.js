@@ -27,7 +27,7 @@ const { BotCore } = require('./bot-core')
 const { AuthCacheStore } = require('./auth-cache')
 const { createFriendClient } = require('./friend')
 const { createSessionClient, patchXboxClient } = require('./sessions')
-const { createServerClient, probeServer } = require('./join-server')
+const { createServerClient, probeServer, getJoinDiag } = require('./join-server')
 try {
   patchXboxClient(require('prismarine-xbox-services').XboxClient, log)
 } catch (e) {
@@ -489,6 +489,7 @@ function publicStatus () {
     hostGamertag: session.hostGamertag,
     serverTarget: session.serverTarget,
     signalling: session.signalling,
+    joinDiag: getJoinDiag(),
     spawned: core.state.spawned,
     authTitle: AUTH_TITLE,
     authDeviceType: AUTH_DEVICE_TYPE,
