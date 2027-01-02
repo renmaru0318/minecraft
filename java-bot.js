@@ -49,6 +49,9 @@ class JavaBot {
     this.lastChatEcho = null
     this.lastChatFrom = null
     this.onQuit = null
+    this.detour = null // { side:'left'|'right', until, tries }
+    this.lastMovePos = null
+    this.lastMoveAt = 0
     this.diag = [] // recent connection events for /status debugging
   }
 
@@ -252,6 +255,48 @@ class JavaBot {
     return `moving ${dir} for ${seconds}s`
   }
 
+  // Stuck detection + detour: if we are trying to move forward but the
+  // position barely changes (wall we cannot jump), strafe sideways
+  // (alternating sides, widening) with jumps to find a climbable spot.
+  checkStuck (moving) {
+    const now = Date.now()
+    const pos = this.bot.entity.position
+    if (!moving) { this.lastMovePos = pos.clone(); this.lastMoveAt = now; return false }
+    if (!this.lastMovePos) { this.lastMovePos = pos.clone(); this.lastMoveAt = now; return false }
+    if (now - this.lastMoveAt >= 1200) {
+      const moved = Math.hypot(pos.x - this.lastMovePos.x, pos.z - this.lastMovePos.z)
+      this.lastMovePos = pos.clone(); this.lastMoveAt = now
+      if (moved < 0.35 && this.bot.entity.onGround) {
+        const tries = (this.detour?.tries || 0) + 1
+        this.detour = {
+          side: tries % 2 === 1 ? 'left' : 'right',
+          until: now + 700 + tries * 250,
+          tries
+        }
+        log('[java] stuck, detour', this.detour.side, 'try', tries)
+        return true
+      }
+      if (moved >= 0.35) this.detour = null
+    }
+    return false
+  }
+
+  applyDetour () {
+    // Returns true while a detour strafe is active.
+    if (!this.detour) { this.setControl('left', false); this.setControl('right', false); return false }
+    if (Date.now() > this.detour.until) {
+      this.setControl('left', false); this.setControl('right', false)
+      this.detour = { ...this.detour, until: 0 }
+      this.detour = null
+      this.lastMovePos = null // re-measure from here
+      return false
+    }
+    this.setControl('left', this.detour.side === 'left')
+    this.setControl('right', this.detour.side === 'right')
+    if (this.bot.entity.onGround) this.doJump()
+    return true
+  }
+
   startFollow () {
     this.follow = true
     if (this.followTimer) clearInterval(this.followTimer)
@@ -267,6 +312,8 @@ class JavaBot {
       // Look smoothly, and only every other tick, to avoid jitter.
       if (tick % 2 === 0) { try { await this.lookAtEntity(t.entity) } catch {} }
       const d = t.distance
+      this.checkStuck(d > 2.2)
+      this.applyDetour()
       this.setControl('forward', d > 2.2)
       // Jump-dash (sprint + jump) is faster: use it when not too close,
       // ease off near the user so we don't overshoot / bump into them.
@@ -451,6 +498,8 @@ class JavaBot {
         const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
         if (flat < tolerance) return `arrived near ${x},${y},${z}`
         await this.smoothLookAt(goal.offset(0, 1.6, 0))
+        this.checkStuck(true)
+        this.applyDetour()
         this.setControl('sprint', flat > 8)
         const front = this.bot.blockAtCursor(1.2)
         if (front && this.bot.entity.onGround) this.doJump()
@@ -460,6 +509,78 @@ class JavaBot {
     } finally {
       this.setControl('forward', false)
       this.setControl('sprint', false)
+      this.setControl('left', false)
+      this.setControl('right', false)
+      this.detour = null
+    }
+  }
+
+  countItem (re) {
+    return this.bot.inventory.items().filter(i => re.test(i.name)).reduce((a, i) => a + i.count, 0)
+  }
+
+  async craftByName (name, count = 1) {
+    const item = this.bot.registry?.itemsByName?.[name]
+    if (!item) return `unknown item ${name}`
+    const recipes = this.bot.recipesFor(item.id, null, count, null)
+    if (!recipes.length) return `no recipe / not enough materials for ${name}`
+    await this.bot.craft(recipes[0], count, null)
+    return `crafted ${name} x${count}`
+  }
+
+  // craft crafting_table: logs -> planks -> table, chopping if needed.
+  async doCraft (name) {
+    const alias = { table: 'crafting_table', '作業台': 'crafting_table', planks: null }
+    let target = alias[name] !== undefined ? alias[name] : name
+    try {
+      if (target === 'crafting_table') {
+        if (this.countItem(/_planks$/) < 4) {
+          if (this.countItem(/(_log|_stem)$/) < 1) {
+            const r = await this.doChop(1)
+            log('[java] craft auto-chop:', r)
+          }
+          const logItem = this.bot.inventory.items().find(i => /(_log|_stem)$/.test(i.name))
+          if (!logItem) return 'no log available to make planks'
+          const planksName = logItem.name.replace(/(_log|_stem)$/, '_planks').replace(/^stripped_/, '')
+          const r = await this.craftByName(planksName, 1)
+          if (!r.startsWith('crafted')) return r
+        }
+        return await this.craftByName('crafting_table', 1)
+      }
+      if (!target) { // planks from any log
+        const logItem = this.bot.inventory.items().find(i => /(_log|_stem)$/.test(i.name))
+        if (!logItem) return 'no log in inventory'
+        target = logItem.name.replace(/(_log|_stem)$/, '_planks').replace(/^stripped_/, '')
+      }
+      return await this.craftByName(target, 1)
+    } catch (e) {
+      return `craft failed: ${e.message}`
+    }
+  }
+
+  // Place an inventory block on the ground next to us (near the user
+  // when following). Tries the 4 neighbouring ground blocks.
+  async doPlaceItem (name) {
+    const item = this.bot.inventory.items().find(i => i.name === name || i.name.includes(name))
+    if (!item) return `no ${name} in inventory`
+    const wasFollowing = this.follow
+    if (wasFollowing) this.stopFollow()
+    try {
+      await this.bot.equip(item, 'hand')
+      const me = this.bot.entity.position.floored()
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
+        const ref = this.bot.blockAt(me.offset(dx, -1, dz))
+        const above = this.bot.blockAt(me.offset(dx, 0, dz))
+        if (!ref || ref.name === 'air' || !above || above.name !== 'air') continue
+        await this.smoothLookAt(ref.position.offset(0.5, 0.5, 0.5), true)
+        await this.bot.placeBlock(ref, { x: 0, y: 1, z: 0 })
+        return `placed ${item.name} at ${me.x + dx},${me.y},${me.z + dz}`
+      }
+      return `no empty ground spot next to me to place ${item.name}`
+    } catch (e) {
+      return `place failed: ${e.message}`
+    } finally {
+      if (wasFollowing && this.spawned) this.startFollow()
     }
   }
 
@@ -538,9 +659,13 @@ class JavaBot {
     const equip = line.match(/^equip (\S+)$/)
     if (equip) return this.doEquip(equip[1])
     if (line === 'eat') return this.doEat()
+    const craft = line.match(/^craft (\S+)$/)
+    if (craft) return this.doCraft(craft[1])
+    const placeItem = line.match(/^placeitem (\S+)$/)
+    if (placeItem) return this.doPlaceItem(placeItem[1])
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
-    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | goto <x> <y> <z> | inventory | equip <name> | eat | status | quit)'
+    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
   }
 
   status () {
