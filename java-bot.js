@@ -11,7 +11,7 @@
 //   follow start/stop | look player | look <yaw> <pitch> |
 //   sneak on/off | sprint on/off | swing | attack [filter] |
 //   entities [filter] | combat start [filter] [lowHealth] | combat stop |
-//   flee [sec] | dragon | dig | place | chop/tree | status | quit
+//   flee [sec] | dragon | dig | place | chop [n]/tree [n] | status | quit
 // Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
 // Combat/attack only target hostile mobs (never players, unless attack
 // is explicitly given "player" or a username).
@@ -395,51 +395,50 @@ class JavaBot {
     }
   }
 
-  // "Chop a nearby tree": find nearest log, walk to it, dig it (and the
-  // log above it if reachable), then come back near the user.
-  async doChop () {
+  // "Chop N logs": repeatedly find the nearest log, walk to it, dig it,
+  // until N logs are dug, then come back near the user.
+  async doChop (count = 3) {
     const bot = this.bot
+    const want = Math.max(1, Math.min(64, Math.floor(count) || 3))
     const wasFollowing = this.follow
     if (wasFollowing) this.stopFollow()
+    let dug = 0
     try {
       const ids = []
       for (const [name, b] of Object.entries(bot.registry?.blocksByName || {})) {
         if (name.endsWith('_log') || name.endsWith('_stem')) ids.push(b.id)
       }
       if (!ids.length) return 'log block types unknown'
-      const found = bot.findBlock({ matching: ids, maxDistance: 32 })
-      if (!found) return 'no tree (log) found nearby'
-      let dug = 0
-      let target = found
-      for (let i = 0; i < 4 && target; i++) {
-        const dist = bot.entity.position.distanceTo(target.position)
-        if (dist > 3.5) {
-          await this.doGoto(target.position.x, target.position.y, target.position.z)
+      while (dug < want && this.spawned) {
+        const found = bot.findBlock({ matching: ids, maxDistance: 32 })
+        if (!found) break
+        if (bot.entity.position.distanceTo(found.position) > 3.5) {
+          await this.doGoto(found.position.x, found.position.y, found.position.z, 2.4)
         }
-        const block = bot.blockAt(target.position)
+        const block = bot.blockAt(found.position)
         if (!block || !/(_log|_stem)$/.test(block.name)) break
-        if (bot.entity.position.distanceTo(block.position) > 4.5) {
-          return dug ? `chopped ${dug} log(s), next log out of reach` : 'tree found but could not reach it'
-        }
+        if (bot.entity.position.distanceTo(block.position) > 4.5) break
         await this.smoothLookAt(block.position.offset(0.5, 0.5, 0.5), true)
         await bot.dig(block)
         dug++
-        target = bot.blockAt(block.position.offset(0, 1, 0))
-        if (target && !/(_log|_stem)$/.test(target.name)) target = null
+        await sleep(150)
       }
-      if (!dug) return 'could not chop the tree'
-      // Return to near the user.
       const t = this.nearestEntity(null, { playersOnly: true })
-      if (t) await this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z)
-      return `chopped ${dug} log(s) and came back`
+      let back = false
+      if (t) {
+        const r = await this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z, 2.2)
+        back = String(r).startsWith('arrived')
+      }
+      if (!dug) return 'no tree (log) found nearby or could not reach it'
+      return `chopped ${dug}/${want} log(s)${back ? ' and came back' : ' (could not fully return)'}`
     } catch (e) {
-      return `chop failed: ${e.message}`
+      return `chop failed after ${dug} log(s): ${e.message}`
     } finally {
       if (wasFollowing && this.spawned) this.startFollow()
     }
   }
 
-  async doGoto (x, y, z) {
+  async doGoto (x, y, z, tolerance = 1.2) {
     // Simple straight-line walk (no pathfinding yet): face the point and
     // walk until close or timeout. Terrain-aware pathing is a later step.
     const Vec3 = require('vec3')
@@ -450,7 +449,7 @@ class JavaBot {
       while (Date.now() < deadline && this.spawned) {
         const me = this.bot.entity.position
         const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
-        if (flat < 1.2) return `arrived near ${x},${y},${z}`
+        if (flat < tolerance) return `arrived near ${x},${y},${z}`
         await this.smoothLookAt(goal.offset(0, 1.6, 0))
         this.setControl('sprint', flat > 8)
         const front = this.bot.blockAtCursor(1.2)
@@ -530,7 +529,8 @@ class JavaBot {
     if (flee) return this.doFlee(Number(flee[1] || 3))
     if (line === 'dragon' || line === 'dragon status') return JSON.stringify(this.dragonStatus())
     if (line === 'dig') return this.doDig()
-    if (line === 'chop' || line === 'tree' || line === 'chop tree') return this.doChop()
+    const chop = line.match(/^(?:chop|tree)(?: tree)?(?: ([0-9]+))?$/)
+    if (chop) return this.doChop(chop[1] ? Number(chop[1]) : 3)
     if (line === 'place') return this.doPlace()
     const goto = line.match(/^goto (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)$/)
     if (goto) return this.doGoto(Number(goto[1]), Number(goto[2]), Number(goto[3]))
@@ -540,7 +540,7 @@ class JavaBot {
     if (line === 'eat') return this.doEat()
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
-    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop/tree | goto <x> <y> <z> | inventory | equip <name> | eat | status | quit)'
+    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | goto <x> <y> <z> | inventory | equip <name> | eat | status | quit)'
   }
 
   status () {
