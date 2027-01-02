@@ -1412,6 +1412,9 @@ class JavaBot {
     if (sender !== 'renmaru0318') return
     const parsed = parseChatInstruction(message)
     if (!parsed) return
+    const now = Date.now()
+    if (this._lastChatInstr === message && now - (this._lastChatInstrAt || 0) < 1500) return
+    this._lastChatInstr = message; this._lastChatInstrAt = now
     log('[java] chat instruction:', message, '->', parsed.command || parsed.reply)
     if (parsed.reply) {
       try { this.bot.chat(parsed.reply.slice(0, 100)) } catch {}
@@ -1424,6 +1427,14 @@ class JavaBot {
     if (parsed.command === '__inventory__') {
       const inv = this.inventoryList().map(i => `${i.name}x${i.count}`).join(' ') || '何も持ってないよ'
       try { this.bot.chat(inv.slice(0, 100)) } catch {}
+      return
+    }
+    if (parsed.command === '__look_right__' || parsed.command === '__look_left__') {
+      const dir = parsed.command === '__look_right__' ? -1 : 1
+      try {
+        await this.bot.look(this.bot.entity.yaw + dir * Math.PI / 2, this.bot.entity.pitch, false)
+        this.bot.chat(parsed.ack)
+      } catch {}
       return
     }
     if (parsed.command === '__rejoin__') {
@@ -1658,6 +1669,8 @@ function parseChatInstruction (raw) {
   if (has('スニークやめて', 'スニークカイジョ', 'スニーク解除', 'しゃがむのやめて', '立って', 'たって')) return { command: 'sneak off', ack: '立ったよ！' }
   if (has('上見て', 'うえみて', '上向いて', 'うえむいて')) return { command: 'look 0 60', ack: '上見たよ！' }
   if (has('下見て', 'したみて', '下向いて', 'したむいて')) return { command: 'look 0 -60', ack: '下見たよ！' }
+  if (has('右向いて', 'みぎむいて', '右見て', 'みぎみて')) return { command: '__look_right__', ack: '右向いたよ！' }
+  if (has('左向いて', 'ひだりむいて', '左見て', 'ひだりみて')) return { command: '__look_left__', ack: '左向いたよ！' }
   if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
   if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
   if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
