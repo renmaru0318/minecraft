@@ -12,7 +12,8 @@
 //   sneak on/off | sprint on/off | swing | attack [filter] |
 //   entities [filter] | combat start [filter] [lowHealth] | combat stop |
 //   flee [sec] | dragon | dig | place | chop [n]/tree [n] |
-//   mine [stone] [n] | status | quit
+//   mine [stone] [n] | mine iron [n] (cave/exposed iron ore hunt) |
+//   status | quit
 // Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
 // Combat/attack only target hostile mobs (never players, unless attack
 // is explicitly given "player" or a username).
@@ -41,6 +42,19 @@ const HOSTILE = new Set([
   'creaking', 'ender_dragon', 'wither'
 ])
 function isHostile (e) { return Boolean(e && e.type !== 'player' && HOSTILE.has(e.name)) }
+
+// Gatherable ores: block names, drop item, minimum pickaxe rank
+// (1 wooden, 2 stone, 3 iron) so a too-weak tool never wastes a drop.
+const ORES = {
+  iron: { key: 'iron', label: '鉄', blocks: ['iron_ore', 'deepslate_iron_ore'], dropRe: /^raw_iron$/, minRank: 2, defaultCount: 8 },
+  coal: { key: 'coal', label: '石炭', blocks: ['coal_ore', 'deepslate_coal_ore'], dropRe: /^coal$/, minRank: 1, defaultCount: 16 },
+  copper: { key: 'copper', label: '銅', blocks: ['copper_ore', 'deepslate_copper_ore'], dropRe: /^raw_copper$/, minRank: 2, defaultCount: 8 },
+  gold: { key: 'gold', label: '金', blocks: ['gold_ore', 'deepslate_gold_ore', 'nether_gold_ore'], dropRe: /^raw_gold$/, minRank: 3, defaultCount: 4 },
+  redstone: { key: 'redstone', label: 'レッドストーン', blocks: ['redstone_ore', 'deepslate_redstone_ore'], dropRe: /^redstone$/, minRank: 3, defaultCount: 16 },
+  lapis: { key: 'lapis', label: 'ラピスラズリ', blocks: ['lapis_ore', 'deepslate_lapis_ore'], dropRe: /^lapis_lazuli$/, minRank: 2, defaultCount: 16 },
+  diamond: { key: 'diamond', label: 'ダイヤ', blocks: ['diamond_ore', 'deepslate_diamond_ore'], dropRe: /^diamond$/, minRank: 3, defaultCount: 3 },
+  emerald: { key: 'emerald', label: 'エメラルド', blocks: ['emerald_ore', 'deepslate_emerald_ore'], dropRe: /^emerald$/, minRank: 3, defaultCount: 2 }
+}
 
 class JavaBot {
   constructor (username = 'Muse') {
@@ -943,7 +957,7 @@ class JavaBot {
       }
       const t = this.nearestEntity(null, { playersOnly: true })
       let back = false
-      if (t) {
+      if (t && !this._ironTask) {
         const r = await this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z, 2.2)
         back = String(r).startsWith('arrived')
       }
@@ -1065,7 +1079,7 @@ class JavaBot {
       const gained = cobbleCount() - before
       const t = this.nearestEntity(null, { playersOnly: true })
       let back = false
-      if (t) {
+      if (t && !this._ironTask) {
         const r = await this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z, 2.2)
         back = String(r).startsWith('arrived')
       }
@@ -1074,8 +1088,556 @@ class JavaBot {
     } catch (e) {
       return `mine failed after ${dug} stone block(s), got ${cobbleCount() - before} cobblestone: ${e.message}`
     } finally {
-      if (this.spawned) this.startFollow()
+      if (this.spawned && !this._ironTask) this.startFollow()
     }
+  }
+
+  // --- Generic gathering (AI-player errands) ---------------------------
+  // One adaptive task engine for "go get me X": look at inventory,
+  // health, surroundings and the way back, then decide preparation,
+  // exploration, mining, retreat and return on the spot. Iron is the
+  // first resource; coal/copper/gold/etc., wood, stone and food reuse
+  // the same engine instead of being separate rigid scripts.
+  pickaxeRank (name) {
+    if (!name || !/_pickaxe$/.test(name)) return 0
+    if (name.startsWith('netherite')) return 5
+    if (name.startsWith('diamond')) return 4
+    if (name.startsWith('iron')) return 3
+    if (name.startsWith('stone')) return 2
+    return 1 // wooden / golden
+  }
+
+  bestPickaxe () {
+    const picks = this.bot.inventory.items().filter(i => /_pickaxe$/.test(i.name))
+    picks.sort((a, b) => this.pickaxeRank(b.name) - this.pickaxeRank(a.name))
+    return picks[0] || null
+  }
+
+  async equipPickaxeAtLeast (minRank) {
+    const pick = this.bestPickaxe()
+    if (!pick || this.pickaxeRank(pick.name) < minRank) return null
+    if (this.bot.heldItem?.name !== pick.name) {
+      try { await this.selectItem(pick, 'hand') } catch { return null }
+    }
+    return pick
+  }
+
+  // Prepare a pickaxe of at least minRank from whatever we have / can
+  // get nearby: logs -> planks -> table -> wooden pickaxe -> stone ->
+  // stone pickaxe (-> iron pickaxe only if ingots are already held;
+  // smelting is not implemented yet, so say so honestly).
+  async ensurePickaxe (minRank, gen) {
+    const have = () => {
+      const p = this.bestPickaxe()
+      return p && this.pickaxeRank(p.name) >= minRank ? p : null
+    }
+    if (have()) return { ok: true, pickaxe: have().name }
+    const alive = () => this.spawned && gen === this.actionGen
+    try {
+      if (minRank >= 3 && this.countItem(/^iron_ingot$/) < 3) {
+        return { ok: false, reason: '鉄以上のツルハシがなくて、鉄インゴットも足りないよ（精錬はまだできないんだ）' }
+      }
+      // A crafting table must exist (nearby or in inventory) for tools.
+      const tableId = this.bot.registry?.blocksByName?.crafting_table?.id
+      const tableNear = tableId != null && this.bot.findBlock({ matching: tableId, maxDistance: 24 })
+      if (!tableNear && this.countItem(/^crafting_table$/) < 1) {
+        const r = await this.doCraft('crafting_table')
+        log('[java] gather prep table:', r)
+        if (!alive()) return { ok: false, reason: 'interrupted' }
+      }
+      if (!this.bestPickaxe()) {
+        const r = await this.doCraft('wooden_pickaxe')
+        log('[java] gather prep wooden pickaxe:', r)
+        if (!alive()) return { ok: false, reason: 'interrupted' }
+        if (!this.bestPickaxe()) return { ok: false, reason: '木のツルハシを作れなかったよ（木が近くにないかも）' }
+      }
+      if (minRank >= 2 && this.pickaxeRank(this.bestPickaxe().name) < 2) {
+        if (this.countItem(/^(cobblestone|cobbled_deepslate)$/) < 3) {
+          await this.equipPickaxeAtLeast(1)
+          const r = await this.doMine(3)
+          log('[java] gather prep stone:', r)
+          if (!alive()) return { ok: false, reason: 'interrupted' }
+        }
+        if (this.countItem(/^(cobblestone|cobbled_deepslate)$/) < 3) {
+          return { ok: false, reason: '石を3個集められなかったから石のツルハシを作れないよ' }
+        }
+        if (this.countItem(/^stick$/) < 2) {
+          const r = await this.doCraft('stick')
+          log('[java] gather prep sticks:', r)
+        }
+        const r = await this.doCraft('stone_pickaxe')
+        log('[java] gather prep stone pickaxe:', r)
+        if (!alive()) return { ok: false, reason: 'interrupted' }
+      }
+      if (minRank >= 3 && this.pickaxeRank(this.bestPickaxe()?.name) < 3) {
+        if (this.countItem(/^stick$/) < 2) await this.doCraft('stick')
+        const r = await this.doCraft('iron_pickaxe')
+        log('[java] gather prep iron pickaxe:', r)
+        if (!alive()) return { ok: false, reason: 'interrupted' }
+      }
+    } catch (e) {
+      return { ok: false, reason: `準備に失敗したよ: ${e.message}` }
+    }
+    return have()
+      ? { ok: true, pickaxe: have().name }
+      : { ok: false, reason: '必要なツルハシを準備できなかったよ' }
+  }
+
+  // Self-defence while gathering: face the hostile mob (never a
+  // player), keep the cursor on it, left-click. Creepers get distance.
+  async defendSelf (gen, maxMs = 20000) {
+    const deadline = Date.now() + maxMs
+    let fought = false
+    while (this.spawned && gen === this.actionGen && Date.now() < deadline) {
+      const t = this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })
+      if (!t) break
+      fought = true
+      const weapon = this.bot.inventory.items()
+        .filter(i => /(_sword|_axe|_pickaxe)$/.test(i.name))
+        .sort((a, b) => (/sword/.test(b.name) - /sword/.test(a.name)))[0]
+      if (weapon && this.bot.heldItem?.name !== weapon.name) {
+        try { await this.selectItem(weapon, 'hand') } catch {}
+      }
+      const e = t.entity
+      const aim = e.position.offset(0, (e.height || 1.8) * 0.85, 0)
+      await this.smoothLookAt(aim, false, 0.65).catch(() => {})
+      const facing = Math.abs(this.yawDiffTo(aim)) < 0.55
+      const d = this.bot.entity.position.distanceTo(e.position)
+      if (e.name === 'creeper' && d < 3.2) {
+        this.holdKey('ctrl', true); this.holdKey('s', true); this.holdKey('w', false)
+        await sleep(450)
+        this.holdKey('s', false); this.holdKey('ctrl', false)
+        continue
+      }
+      this.holdKey('w', facing && d > 3)
+      this.holdKey('s', facing && d < 1.5)
+      if (facing && d <= 3.4) await this.attackVisible(e)
+      await sleep(450)
+    }
+    this.clearControls()
+    return fought
+  }
+
+  lightHere () {
+    try {
+      const b = this.bot.blockAt(this.bot.entity.position)
+      const l = b && (b.light != null ? b.light : b.skyLight)
+      return l != null ? l : 15
+    } catch { return 15 }
+  }
+
+  async maybePlaceTorch (state) {
+    if (Date.now() - (state.lastTorchAt || 0) < 20000) return
+    if (this.lightHere() > 7) return
+    if (this.countItem(/^torch$/) < 1) return
+    state.lastTorchAt = Date.now()
+    const r = await this.doPlaceItem('torch')
+    log('[java] gather torch:', r)
+  }
+
+  // Exposed ore candidates in loaded chunks: a face open to air, not
+  // next to lava, not the block under the user, not straight-down bait.
+  findExposedOre (cfg, tried) {
+    const bot = this.bot
+    const ids = cfg.blocks.map(n => bot.registry?.blocksByName?.[n]?.id).filter(id => id != null)
+    if (!ids.length) return []
+    const me = bot.entity.position
+    const user = this.nearestEntity(null, { playersOnly: true })
+    const positions = bot.findBlocks({ matching: ids, maxDistance: 48, count: 64 }) || []
+    return positions
+      .map(p => ({ p, block: bot.blockAt(p) }))
+      .filter(({ p, block }) => {
+        if (!block || !cfg.blocks.includes(block.name)) return false
+        if (tried.has(`${p.x},${p.y},${p.z}`)) return false
+        if (p.y > me.y + 10 || p.y < me.y - 24) return false
+        const exposed = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]
+          .some(d => {
+            const n = bot.blockAt(p.offset(d[0], d[1], d[2]))
+            return n && (n.name === 'air' || n.name === 'cave_air')
+          })
+        if (!exposed) return false
+        for (const d of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
+          const n = bot.blockAt(p.offset(d[0], d[1], d[2]))
+          if (n && n.name === 'lava') return false
+        }
+        if (user) {
+          const up = user.entity.position
+          if (Math.floor(up.x) === p.x && Math.floor(up.z) === p.z &&
+              p.y >= Math.floor(up.y) - 1 && p.y <= Math.floor(up.y)) return false
+        }
+        return true
+      })
+      .sort((a, b) => {
+        const score = ({ p }) => Math.hypot(p.x + 0.5 - me.x, p.z + 0.5 - me.z) +
+          Math.abs(p.y - me.y) * 1.2
+        return score(a) - score(b)
+      })
+  }
+
+  // One exploration step when no ore is visible: prefer cave air /
+  // exposed stone faces (cliffs, cave mouths), else a fresh heading.
+  // Bounded by anchor radius; visited spots are not retried.
+  async exploreStep (state, gen) {
+    const bot = this.bot
+    const me = bot.entity.position
+    const within = (p) => Math.hypot(p.x - state.anchor.x, p.z - state.anchor.z) <= state.maxRadius
+    const fresh = (p) => ![...state.visited].some(v => Math.hypot(p.x - v.x, p.z - v.z) < 10)
+    const targets = []
+    const caveId = bot.registry?.blocksByName?.cave_air?.id
+    if (caveId != null) {
+      for (const p of bot.findBlocks({ matching: caveId, maxDistance: 48, count: 48 }) || []) {
+        const d = me.distanceTo(p)
+        if (d >= 7 && d <= 48 && p.y <= me.y + 3 && within(p) && fresh(p)) {
+          targets.push({ p, score: d + Math.max(0, me.y - p.y) * 0.5 })
+        }
+      }
+    }
+    if (!targets.length) {
+      const stoneIds = ['stone', 'deepslate', 'andesite', 'diorite', 'granite', 'tuff']
+        .map(n => bot.registry?.blocksByName?.[n]?.id).filter(id => id != null)
+      for (const p of bot.findBlocks({ matching: stoneIds, maxDistance: 48, count: 64 }) || []) {
+        const d = me.distanceTo(p)
+        if (d < 12 || d > 48 || !within(p) || !fresh(p)) continue
+        const exposed = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+          .some(dd => {
+            const n = bot.blockAt(p.offset(dd[0], dd[1], dd[2]))
+            return n && (n.name === 'air' || n.name === 'cave_air')
+          })
+        if (exposed) targets.push({ p, score: d + Math.abs(p.y - me.y) })
+      }
+    }
+    targets.sort((a, b) => a.score - b.score)
+    let goal = targets[0]?.p
+    if (!goal) {
+      // No cave/stone face in loaded chunks: walk a new heading so new
+      // chunks load, rotating each time and staying near the anchor.
+      for (let i = 0; i < 8 && !goal; i++) {
+        const ang = state.heading + i * (Math.PI / 4)
+        const cand = me.offset(Math.sin(ang) * 22, 0, Math.cos(ang) * 22)
+        if (within(cand) && fresh(cand)) goal = cand
+      }
+      state.heading += Math.PI / 3
+      if (!goal) goal = state.anchor // too far out: head back toward base
+    }
+    state.visited.push({ x: goal.x, z: goal.z })
+    const before = me.clone()
+    log('[java] gather explore ->', Math.round(goal.x), Math.round(goal.y), Math.round(goal.z))
+    await this.doGoto(goal.x + 0.5, goal.y, goal.z + 0.5, 2.6)
+    if (gen !== this.actionGen) return false
+    const moved = Math.hypot(bot.entity.position.x - before.x, bot.entity.position.z - before.z)
+    if (moved < 3) state.stuckSteps = (state.stuckSteps || 0) + 1
+    else state.stuckSteps = 0
+    return moved >= 3
+  }
+
+  // Return to renren, hand over what was gathered (drop it by his
+  // feet and step back), and resume following. If he is not around,
+  // keep the items and just report the count.
+  async returnAndDeliver (dropRe, gained, gen) {
+    const user = this.nearestEntity(null, { playersOnly: true })
+    if (!user) return 'kept'
+    const r = await this.doGoto(user.entity.position.x, user.entity.position.y, user.entity.position.z, 2.2)
+    if (gen !== this.actionGen) return 'interrupted'
+    if (!String(r).startsWith('arrived')) return 'kept'
+    if (gained > 0 && dropRe) {
+      const item = this.bot.inventory.items().find(i => dropRe.test(i.name))
+      if (item) {
+        try {
+          await this.smoothLookAt(user.entity.position.offset(0, 1.2, 0), true)
+          await this.bot.tossStack(item) // Ctrl+Q: hand the stack over
+          this.holdKey('s', true)
+          await sleep(600)
+          this.holdKey('s', false)
+          return 'delivered'
+        } catch {}
+      }
+    }
+    return 'returned'
+  }
+
+  async doGatherOre (cfg, count) {
+    const gen = this.actionGen
+    const bot = this.bot
+    const want = Math.max(1, Math.min(64, Math.floor(count) || cfg.defaultCount))
+    const dropCount = () => this.countItem(cfg.dropRe)
+    const before = dropCount()
+    const gained = () => dropCount() - before
+    if (this.follow) this.stopFollow()
+    this._ironTask = true // nested chop/mine/craft must not run home
+    const user0 = this.nearestEntity(null, { playersOnly: true })
+    const state = {
+      anchor: (user0 ? user0.entity.position : bot.entity.position).clone(),
+      maxRadius: 96,
+      visited: [],
+      heading: Math.random() * Math.PI * 2,
+      lastTorchAt: 0,
+      stuckSteps: 0
+    }
+    const deadline = Date.now() + 8 * 60 * 1000
+    let lastProgressAt = Date.now()
+    let exploreSteps = 0
+    let dug = 0
+    const tried = new Set()
+    let outcome = null
+    try {
+      this.botChat(`${cfg.label}を探しに行くね！目標は${want}個だよ⛏`)
+      const prep = await this.ensurePickaxe(cfg.minRank, gen)
+      if (gen !== this.actionGen) return `${cfg.label}集めは新しい指示で中断したよ`
+      if (!prep.ok) {
+        outcome = `${cfg.label}を掘れなかったよ。${prep.reason}`
+        return outcome
+      }
+      log('[java] gather', cfg.key, 'want', want, 'pickaxe', prep.pickaxe)
+      while (gained() < want && this.spawned && gen === this.actionGen) {
+        if (Date.now() > deadline || exploreSteps > 14 || state.stuckSteps > 5) break
+        if (bot.health != null && bot.health <= 4) {
+          outcome = `体力が${Math.round(bot.health)}まで減ったから、${cfg.label}は${gained()}個で帰るね💦`
+          break
+        }
+        // Defend first (hostiles only, never players), then work.
+        if (this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })) {
+          await this.defendSelf(gen)
+          if (gen !== this.actionGen) break
+          continue
+        }
+        await this.maybePlaceTorch(state)
+        const candidates = this.findExposedOre(cfg, tried)
+        if (!candidates.length) {
+          exploreSteps++
+          if (Date.now() - lastProgressAt > 60000) {
+            lastProgressAt = Date.now()
+            this.botChat(`${cfg.label}はまだ${gained()}/${want}個。洞窟や岩肌を探してるよ🔍`)
+          }
+          await this.exploreStep(state, gen)
+          continue
+        }
+        let progressed = false
+        for (const { p } of candidates.slice(0, 4)) {
+          if (gained() >= want || gen !== this.actionGen || !this.spawned) break
+          tried.add(`${p.x},${p.y},${p.z}`)
+          if (this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })) break
+          // The pickaxe may have broken: re-prepare, never dig ore
+          // with a too-weak tool and waste the drop.
+          if (!(await this.equipPickaxeAtLeast(cfg.minRank))) {
+            const again = await this.ensurePickaxe(cfg.minRank, gen)
+            if (!again.ok) {
+              outcome = `${cfg.label}は${gained()}個掘れたけど、ツルハシが壊れて続けられないよ。${again.reason}`
+              break
+            }
+            await this.equipPickaxeAtLeast(cfg.minRank)
+          }
+          const me = bot.entity.position
+          const standingOnIt = Math.floor(me.x) === p.x && Math.floor(me.z) === p.z &&
+            p.y === Math.floor(me.y) - 1
+          if (standingOnIt) {
+            await this.doGoto(p.x + 2.5, me.y, p.z + 0.5, 0.8) // step aside, no straight-down dig
+          } else if (me.distanceTo(p.offset(0.5, 0.5, 0.5)) > 3.5) {
+            await this.doGoto(p.x + 0.5, p.y, p.z + 0.5, 2.4)
+          }
+          if (gen !== this.actionGen) break
+          let block = bot.blockAt(p)
+          if (!block || !cfg.blocks.includes(block.name)) continue
+          if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > 4.5) continue
+          const now = bot.entity.position
+          if (Math.floor(now.x) === p.x && Math.floor(now.z) === p.z &&
+              p.y === Math.floor(now.y) - 1) continue
+          if (!this.visibleBlockPoint(block)) {
+            // Occluded: step around for a clear view, never dig through.
+            let cleared = false
+            for (const [ox, oz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+              await this.doGoto(p.x + ox + 0.5, p.y, p.z + oz + 0.5, 0.9)
+              block = bot.blockAt(p)
+              if (block && this.visibleBlockPoint(block)) { cleared = true; break }
+            }
+            if (!cleared) continue
+          }
+          if (!(await this.digVisible(block))) continue // cursor + occlusion checked
+          dug++
+          progressed = true
+          await sleep(400)
+          await this.pickupNearby(10)
+          if (gained() > 0 && gained() < want && Date.now() - lastProgressAt > 45000) {
+            lastProgressAt = Date.now()
+            this.botChat(`${cfg.label} ${gained()}/${want}個ゲット！⛏`)
+          }
+        }
+        if (outcome) break
+        if (!progressed && gen === this.actionGen) {
+          exploreSteps++
+          await this.exploreStep(state, gen)
+        }
+      }
+      if (gen !== this.actionGen) return `${cfg.label}集めは新しい指示で中断したよ（${gained()}個持ってるよ）`
+      const got = gained()
+      const delivered = await this.returnAndDeliver(cfg.dropRe, got, gen)
+      if (outcome) return outcome
+      if (got >= want) {
+        return delivered === 'delivered'
+          ? `${cfg.label}を${got}個掘ってきたよ！近くに落としたから拾ってね✨`
+          : `${cfg.label}を${got}個掘ってきたよ！持ってるから声かけてね✨`
+      }
+      if (got > 0) {
+        return delivered === 'delivered'
+          ? `${cfg.label}は${got}/${want}個まで掘れたよ。近くに落としたから拾ってね！（これ以上は近くで見つからなかったよ）`
+          : `${cfg.label}は${got}/${want}個まで掘れたよ。持ってるから声かけてね！`
+      }
+      return `${cfg.label}は近くや洞窟の入口で見つからなかったよ💦 もっと遠くまで行くか、場所を教えてね`
+    } catch (e) {
+      return `${cfg.label}集めでエラーになったよ（${gained()}個持ってるよ）: ${e.message}`
+    } finally {
+      this._ironTask = false
+      this.clearControls()
+      if (this.spawned && gen === this.actionGen) this.startFollow()
+    }
+  }
+
+  // Food errand: dropped food, berry bushes / melons, then hunting
+  // passive animals (never players). Raw meat is reported as raw.
+  async doGatherFood (count = 3) {
+    const gen = this.actionGen
+    const bot = this.bot
+    const want = Math.max(1, Math.min(16, Math.floor(count) || 3))
+    const foodRe = /bread|apple|beef|porkchop|chicken|carrot|potato|melon|berries|stew|cooked|mutton|rabbit|cod|salmon|cookie|pie|kelp|sweet_berries/
+    const before = this.countItem(foodRe)
+    const gained = () => this.countItem(foodRe) - before
+    if (this.follow) this.stopFollow()
+    this._ironTask = true
+    const user0 = this.nearestEntity(null, { playersOnly: true })
+    const state = {
+      anchor: (user0 ? user0.entity.position : bot.entity.position).clone(),
+      maxRadius: 80, visited: [], heading: Math.random() * Math.PI * 2,
+      lastTorchAt: 0, stuckSteps: 0
+    }
+    const deadline = Date.now() + 5 * 60 * 1000
+    let steps = 0
+    try {
+      this.botChat(`食料を探してくるね！目標は${want}個だよ🍖`)
+      while (gained() < want && this.spawned && gen === this.actionGen &&
+             Date.now() < deadline && steps < 10) {
+        if (this.nearestEntity(null, { hostileOnly: true, maxDistance: 5 })) {
+          await this.defendSelf(gen)
+          continue
+        }
+        await this.pickupNearby(16)
+        if (gained() >= want) break
+        // Berry bush / melon block nearby?
+        const plantIds = ['sweet_berry_bush', 'melon']
+          .map(n => bot.registry?.blocksByName?.[n]?.id).filter(id => id != null)
+        const plant = plantIds.length
+          ? bot.findBlock({ matching: plantIds, maxDistance: 40 }) : null
+        if (plant) {
+          await this.doGoto(plant.position.x + 0.5, plant.position.y, plant.position.z + 0.5, 2.2)
+          const block = bot.blockAt(plant.position)
+          if (block && bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) <= 4.5) {
+            if (block.name === 'sweet_berry_bush') {
+              await this.activateVisible(block, async (b) => { await bot.activateBlock(b) })
+            } else {
+              await this.digVisible(block)
+            }
+            await sleep(400)
+            await this.pickupNearby(10)
+            steps++
+            continue
+          }
+        }
+        // Passive animal nearby?
+        const prey = Object.values(bot.entities || {})
+          .filter(e => e && e.position && ['pig', 'cow', 'chicken', 'sheep', 'rabbit'].includes(e.name))
+          .sort((a, b) => bot.entity.position.distanceTo(a.position) -
+            bot.entity.position.distanceTo(b.position))[0]
+        if (prey && bot.entity.position.distanceTo(prey.position) <= 40) {
+          const weapon = bot.inventory.items()
+            .filter(i => /(_sword|_axe)$/.test(i.name))[0]
+          if (weapon && bot.heldItem?.name !== weapon.name) {
+            try { await this.selectItem(weapon, 'hand') } catch {}
+          }
+          for (let i = 0; i < 24 && gen === this.actionGen && this.spawned; i++) {
+            const cur = Object.values(bot.entities || {}).find(e => e && e.id === prey.id && e.position)
+            if (!cur) break
+            const d = bot.entity.position.distanceTo(cur.position)
+            const aim = cur.position.offset(0, (cur.height || 1) * 0.8, 0)
+            await this.smoothLookAt(aim, false, 0.5).catch(() => {})
+            this.holdKey('w', d > 2.6)
+            this.holdKey('ctrl', d > 6)
+            if (d <= 3.2 && Math.abs(this.yawDiffTo(aim)) < 0.55) await this.attackVisible(cur)
+            await sleep(400)
+          }
+          this.clearControls()
+          await sleep(400)
+          await this.pickupNearby(12)
+          steps++
+          continue
+        }
+        steps++
+        await this.exploreStep(state, gen)
+      }
+      if (gen !== this.actionGen) return `食料探しは新しい指示で中断したよ（${gained()}個持ってるよ）`
+      const got = gained()
+      const delivered = await this.returnAndDeliver(foodRe, got, gen)
+      if (got >= want) {
+        return delivered === 'delivered'
+          ? `食料を${got}個集めてきたよ！近くに落としたから拾ってね🍖（生のものは焼いてね）`
+          : `食料を${got}個集めてきたよ！持ってるから声かけてね🍖`
+      }
+      if (got > 0) return `食料は${got}/${want}個まで集められたよ。持ってるから声かけてね🍖`
+      return '食料が近くで見つからなかったよ💦 動物やベリーのある場所を教えてね'
+    } catch (e) {
+      return `食料探しでエラーになったよ（${gained()}個持ってるよ）: ${e.message}`
+    } finally {
+      this._ironTask = false
+      this.clearControls()
+      if (this.spawned && gen === this.actionGen) this.startFollow()
+    }
+  }
+
+  // gather <resource> [n]: ore / wood / stone / food errands.
+  async doGather (resource, count) {
+    const key = String(resource || '').toLowerCase()
+    if (key === 'food') return this.doGatherFood(count)
+    if (key === 'wood' || key === 'log') {
+      const gen = this.actionGen
+      const before = this.countItem(/(_log|_stem)$/)
+      this._ironTask = true
+      try {
+        const r = await this.doChop(count || 8)
+        const got = this.countItem(/(_log|_stem)$/) - before
+        if (gen !== this.actionGen) return `木集めは新しい指示で中断したよ（${got}個持ってるよ）`
+        const delivered = await this.returnAndDeliver(/(_log|_stem)$/, got, gen)
+        return got > 0
+          ? (delivered === 'delivered'
+              ? `木を${got}個集めてきたよ！近くに落としたから拾ってね🪵`
+              : `木を${got}個集めてきたよ！持ってるから声かけてね🪵`)
+          : `木を集められなかったよ💦 (${r})`
+      } finally {
+        this._ironTask = false
+        if (this.spawned && gen === this.actionGen) this.startFollow()
+      }
+    }
+    if (key === 'stone' || key === 'cobble' || key === 'cobblestone') {
+      const gen = this.actionGen
+      const before = this.countItem(/^(cobblestone|cobbled_deepslate)$/)
+      this._ironTask = true
+      try {
+        const prep = await this.ensurePickaxe(1, gen)
+        if (!prep.ok) return `石を集められなかったよ。${prep.reason}`
+        await this.equipPickaxeAtLeast(1)
+        const r = await this.doMine(count || 16)
+        const got = this.countItem(/^(cobblestone|cobbled_deepslate)$/) - before
+        if (gen !== this.actionGen) return `石集めは新しい指示で中断したよ（${got}個持ってるよ）`
+        const delivered = await this.returnAndDeliver(/^(cobblestone|cobbled_deepslate)$/, got, gen)
+        return got > 0
+          ? (delivered === 'delivered'
+              ? `石を${got}個集めてきたよ！近くに落としたから拾ってね🪨`
+              : `石を${got}個集めてきたよ！持ってるから声かけてね🪨`)
+          : `石を集められなかったよ💦 (${r})`
+      } finally {
+        this._ironTask = false
+        if (this.spawned && gen === this.actionGen) this.startFollow()
+      }
+    }
+    const cfg = ORES[key]
+    if (!cfg) return `unknown resource ${resource} (iron|coal|copper|gold|redstone|lapis|diamond|emerald|wood|stone|food)`
+    return this.doGatherOre(cfg, count)
   }
 
   async doGoto (x, y, z, tolerance = 1.2) {
@@ -1917,6 +2479,10 @@ class JavaBot {
     if (line === 'dig') return this.doDig()
     const chop = line.match(/^(?:chop|tree)(?: tree)?(?: ([0-9]+))?$/)
     if (chop) return this.doChop(chop[1] ? Number(chop[1]) : 3)
+    const gather = line.match(/^gather (iron|coal|copper|gold|redstone|lapis|diamond|emerald|wood|log|stone|cobble|cobblestone|food)(?: ([0-9]+))?$/)
+    if (gather) return this.doGather(gather[1], gather[2] ? Number(gather[2]) : undefined)
+    const mineOre = line.match(/^mine (iron|coal|copper|gold|redstone|lapis|diamond|emerald)(?: ([0-9]+))?$/)
+    if (mineOre) return this.doGather(mineOre[1], mineOre[2] ? Number(mineOre[2]) : undefined)
     const mine = line.match(/^(?:mine|digstone)(?: stone)?(?: ([0-9]+))?$/)
     if (mine) return this.doMine(mine[1] ? Number(mine[1]) : 3)
     if (line === 'place') return this.doPlace()
@@ -1962,7 +2528,7 @@ class JavaBot {
     if (line === 'click middle' || line === 'middleclick') return this.middleClick()
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
-    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
+    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop [n]/tree [n] | mine [stone] [n] | mine iron/coal/... [n] | gather <resource> [n] | goto <x> <y> <z> | inventory | equip <name> | eat | craft <name> | placeitem <name> | status | quit)'
   }
 
   // Direct perception from block/entity data (no image rendering):
@@ -2119,7 +2685,7 @@ function parseChatInstruction (raw) {
   const num = (t.match(/([0-9]+)\s*個/) || [])[1]
   const has = (...words) => words.some(w => t.includes(w))
   if (has('こんにちは', 'やっほー', 'おはよう', 'こんばんは')) return { reply: 'こんにちは！Museだよ✨' }
-  if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/木掘って/石掘って/倒して/止まって とか言ってね！' }
+  if (has('何ができる', 'なにができる', 'ヘルプ', 'help')) return { reply: 'ジャンプして/ついてきて/洞窟行って鉄掘ってきて/石炭掘ってきて/木集めてきて/食料探してきて/倒して/止まって とか言ってね！' }
   if (has('何が見える', 'なにが見える', '見えるもの', '景色', 'けしき')) return { command: '__see__', ack: null }
   if (has('木を見て', '木みて', '木の方見て')) return { command: 'lookat log', ack: '木を見るね！', report: true }
   if (has('モンスター見て', 'モブ見て')) return { command: 'lookat mob', ack: 'モンスターを見るね！', report: true }
@@ -2132,6 +2698,37 @@ function parseChatInstruction (raw) {
   if (has('左向いて', 'ひだりむいて', '左見て', 'ひだりみて')) return { command: '__look_left__', ack: '左向いたよ！' }
   if (has('むししないで', '無視しないで')) return { reply: 'むししてないよ！聞いてるよ😊' }
   if (has('止まって', 'とまって', 'やめて', 'ストップ', '待って', 'まって')) return { command: 'stop', ack: '止まるね！' }
+  // Gathering errands (before follow/generic dig: 「鉄掘って来て」
+  // contains 来て and 掘って, but it is an errand, not follow/dig).
+  const gatherVerb = has('掘って', 'ほって', '掘り', 'ほり', '採掘', '集めて', 'あつめて',
+    '取ってき', 'とってき', '持ってき', 'もってき', '探してき', 'さがしてき',
+    '洞窟', 'どうくつ', '欲しい', 'ほしい', 'ください', 'ちょうだい')
+  if (gatherVerb) {
+    const oreMap = [
+      ['iron', '鉄', ['鉄', 'てつ']],
+      ['coal', '石炭', ['石炭', 'せきたん']],
+      ['copper', '銅', ['銅', 'どう']],
+      ['gold', '金', ['金鉱石', '金掘', '金ほ', '金集', '金持', '金欲', '金ちょうだい']],
+      ['redstone', 'レッドストーン', ['レッドストーン', '赤石']],
+      ['lapis', 'ラピスラズリ', ['ラピス']],
+      ['diamond', 'ダイヤ', ['ダイヤ']],
+      ['emerald', 'エメラルド', ['エメラルド']]
+    ]
+    for (const [key, label, words] of oreMap) {
+      if (has(...words)) {
+        return { command: `gather ${key}${num ? ' ' + num : ''}`, ack: `${label}を探して掘ってくるね！`, report: true }
+      }
+    }
+    if (has('食料', 'しょくりょう', '食べ物', 'たべもの', 'ごはん', '肉', 'にく')) {
+      return { command: `gather food${num ? ' ' + num : ''}`, ack: '食料を探してくるね！', report: true }
+    }
+    if (has('木材', 'もくざい') || (has('木') && has('集めて', 'あつめて', '持ってき', 'もってき'))) {
+      return { command: `gather wood${num ? ' ' + num : ''}`, ack: '木を集めてくるね！', report: true }
+    }
+    if (has('丸石', 'まるいし') || (has('石') && has('集めて', 'あつめて', '持ってき', 'もってき'))) {
+      return { command: `gather stone${num ? ' ' + num : ''}`, ack: '石を集めてくるね！', report: true }
+    }
+  }
   if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
   if (has('ついてきて', 'ついてこい', 'こっちきて', 'こっち来て', '来て')) return { command: 'follow start', ack: 'ついて行くね！' }
   if (has('こっち向いて', 'こっちむいて', 'こっち見て', 'こっちみて', '俺見て', 'おれみて')) return { command: 'look player', ack: 'こっち向いたよ！' }
@@ -2173,4 +2770,4 @@ function round1 (n) { return Math.round(n * 10) / 10 }
 function roundPos (p) { return { x: round1(p.x), y: round1(p.y), z: round1(p.z) } }
 function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 
-module.exports = { JavaBot, probeJava, parseChatInstruction }
+module.exports = { JavaBot, probeJava, parseChatInstruction, ORES }
