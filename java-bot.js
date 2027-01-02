@@ -289,6 +289,41 @@ function easeOutCubic (t) {
   return 1 - Math.pow(1 - x, 3)
 }
 
+// Dropped-item identity lives in entity metadata. Prismarine Entity
+// exposes it as getDroppedItem(), returning a prismarine-item with
+// name/count. Keep a narrow metadata fallback for protocol versions
+// where that helper returns null, but never expose raw metadata/NBT.
+function droppedItemInfo (entity, registry) {
+  if (!entity || !['item', 'Item', 'item_stack'].includes(entity.name)) return null
+  let item = null
+  try {
+    if (typeof entity.getDroppedItem === 'function') item = entity.getDroppedItem()
+  } catch {}
+  if (!item && Array.isArray(entity.metadata)) {
+    for (let i = entity.metadata.length - 1; i >= 0; i--) {
+      const value = entity.metadata[i]
+      if (!value || typeof value !== 'object') continue
+      if (value.name || value.itemId != null || value.itemCount != null ||
+          (value.type != null && value.count != null)) {
+        item = value
+        break
+      }
+    }
+  }
+  if (!item) return null
+  const type = item.type ?? item.itemId ?? item.id ?? null
+  const byId = type != null ? registry?.itemsById?.[type] : null
+  const name = item.name || byId?.name || null
+  if (!name) return null
+  const rawCount = Number(item.count ?? item.itemCount ?? 1)
+  return {
+    name,
+    displayName: item.displayName || byId?.displayName || null,
+    count: Number.isFinite(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 1,
+    type: type != null && Number.isFinite(Number(type)) ? Number(type) : null
+  }
+}
+
 class JavaBot {
   constructor (username = 'Muse') {
     this.username = username
@@ -665,8 +700,11 @@ class JavaBot {
     const me = this.bot.entity
     return Object.values(this.bot.entities || {})
       .filter(e => e && e !== me && e.position)
-      .filter(e => !filter || `${e.name || ''} ${e.username || ''} ${e.displayName || ''}`.toLowerCase().includes(filter.toLowerCase()))
-      .map(e => ({
+      .map(e => ({ entity: e, droppedItem: droppedItemInfo(e, this.bot.registry) }))
+      .filter(({ entity: e, droppedItem }) => !filter ||
+        `${e.name || ''} ${e.username || ''} ${e.displayName || ''} ${droppedItem?.name || ''} ${droppedItem?.displayName || ''}`
+          .toLowerCase().includes(filter.toLowerCase()))
+      .map(({ entity: e, droppedItem }) => ({
         id: e.id,
         type: e.name || e.type || null,
         username: e.username || null,
@@ -676,9 +714,27 @@ class JavaBot {
         sneaking: Boolean(e.crouching || (e.metadata && (e.metadata[0] & 0x02)) || (e.metadata && e.metadata[6] === 5)),
         sprinting: Boolean(e.metadata && (e.metadata[0] & 0x08)),
         pose: e.metadata ? (e.metadata[6] ?? null) : null,
-        heldItem: e.heldItem ? e.heldItem.name : null
+        heldItem: e.heldItem ? e.heldItem.name : null,
+        itemName: droppedItem?.name || null,
+        itemDisplayName: droppedItem?.displayName || null,
+        itemCount: droppedItem?.count ?? null,
+        droppedItem
       }))
       .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9))
+  }
+
+  nearbyItems (limit = 20, entities = this.entityList()) {
+    return entities
+      .filter(e => e.type === 'item' || e.type === 'Item' || e.type === 'item_stack')
+      .slice(0, limit)
+      .map(e => ({
+        id: e.id,
+        name: e.itemName,
+        displayName: e.itemDisplayName,
+        count: e.itemCount,
+        position: e.position,
+        distance: e.distance
+      }))
   }
 
   nearestEntity (filter, { playersOnly = false, hostileOnly = false, excludePlayers = false, maxDistance = Infinity } = {}) {
@@ -3375,6 +3431,7 @@ class JavaBot {
       position: roundPos(bot.entity.position),
       cursorBlock: cursor ? { name: cursor.name, position: { x: cursor.position.x, y: cursor.position.y, z: cursor.position.z } } : null,
       entities: this.entityList().slice(0, 10),
+      nearbyItems: this.nearbyItems(10),
       nearestPlayer: player ? { username: player.entity.username, distance: round1(player.distance) } : null,
       nearestHostile: hostile ? { name: hostile.entity.name, distance: round1(hostile.distance) } : null,
       nearestLog: nearestBlock(n => n.endsWith('_log') || n.endsWith('_stem')),
@@ -3389,6 +3446,8 @@ class JavaBot {
     if (m.cursorBlock) parts.push(`目の前は${m.cursorBlock.name}`)
     if (m.nearestPlayer) parts.push(`${m.nearestPlayer.username}が${m.nearestPlayer.distance}m`)
     if (m.nearestHostile) parts.push(`${m.nearestHostile.name}が${m.nearestHostile.distance}m`)
+    const nearestItem = (m.nearbyItems || []).find(i => i.name)
+    if (nearestItem) parts.push(`${nearestItem.name}×${nearestItem.count}が${nearestItem.distance}m`)
     if (m.nearestLog) parts.push(`木が${m.nearestLog.distance}m`)
     if (m.nearestStone) parts.push(`石が${m.nearestStone.distance}m`)
     return parts.length ? parts.join('、') + 'だよ！' : '近くには何もないみたいだよ'
@@ -3425,6 +3484,7 @@ class JavaBot {
 
   status () {
     const bot = this.bot
+    const entities = this.entityList()
     return {
       phase: this.phase,
       spawned: this.spawned,
@@ -3439,7 +3499,8 @@ class JavaBot {
       heldItem: bot?.heldItem ? bot.heldItem.name : null,
       combat: this.combat ? { filter: this.combat.filter, attacks: this.combat.attacks } : null,
       lastCombatResult: this.lastCombatResult,
-      entities: this.entityList().slice(0, 20),
+      entities: entities.slice(0, 20),
+      nearbyItems: this.nearbyItems(20, entities),
       players: bot ? Object.keys(bot.players || {}) : [],
       inventory: this.inventoryList().slice(0, 40),
       lastChatEcho: this.lastChatEcho,
@@ -3704,5 +3765,5 @@ function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 module.exports = {
   JavaBot, probeJava, parseChatInstruction, normalizeJapanese, describeInstructionResult, ORES,
   scoutDirection, clusterSurfaceLava, evaluateVillageEvidence, findWalkPath,
-  lookTurnPlan, easeOutCubic
+  lookTurnPlan, easeOutCubic, droppedItemInfo
 }
