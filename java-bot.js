@@ -14,7 +14,7 @@
 //   flee [sec] | dragon | dig | place | chop [n]/tree [n] |
 //   mine [stone] [n] | mine iron [n] (cave/exposed iron ore hunt) |
 //   scout village-lava [minutes] [radius] | scout scan | status | quit
-// Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
+// Java extras: goto <x> <y> <z> | pillar [n] | inventory | equip <name> | eat
 // Combat/attack only target hostile mobs (never players, unless attack
 // is explicitly given "player" or a username).
 //
@@ -324,6 +324,39 @@ function droppedItemInfo (entity, registry) {
   }
 }
 
+
+// Blocks that are safe to spend as a temporary step under our feet.
+// Prefer cheap/full blocks; never spend a workstation, bed, chest,
+// falling sand/gravel, TNT, or a partial decoration such as leaf
+// litter. Cobblestone is deliberately late in the order so an escape
+// does not casually eat material reserved for tools/furnaces, but it
+// is still used when nothing cheaper is available.
+function pillarItemRank (name) {
+  const n = String(name || '')
+  if (/^(dirt|coarse_dirt|rooted_dirt|mud)$/.test(n)) return 0
+  if (/^(netherrack|end_stone|andesite|diorite|granite|tuff|deepslate|stone)$/.test(n)) return 1
+  if (/_planks$/.test(n)) return 2
+  if (/(_log|_stem|_wood|_hyphae)$/.test(n)) return 3
+  if (/^(cobblestone|cobbled_deepslate|mossy_cobblestone)$/.test(n)) return 4
+  if (/^(blackstone|basalt|smooth_basalt|bricks|stone_bricks|deepslate_bricks|deepslate_tiles|mud_bricks|packed_mud)$/.test(n)) return 5
+  if (/(_terracotta|_concrete|_wool)$/.test(n) && !/_powder$/.test(n)) return 6
+  if (/^(obsidian|crying_obsidian|bedrock)$/.test(n)) return 7
+  return -1
+}
+
+function choosePillarItem (items) {
+  return [...(items || [])]
+    .filter(i => i && i.count > 0 && pillarItemRank(i.name) >= 0)
+    .sort((a, b) => pillarItemRank(a.name) - pillarItemRank(b.name) || b.count - a.count)[0] || null
+}
+
+// Decision helper kept pure for tests: pillaring is for a real height
+// gap nearby after ordinary walking has stalled / found no route, not
+// for every one-block step (Space alone handles those).
+function shouldPillar ({ vertical = 0, flat = Infinity, stalled = false, noPath = false, attempts = 0, hasBlock = false } = {}) {
+  return Boolean(hasBlock && attempts < 8 && vertical > 1.25 && flat < 8 && (stalled || noPath || flat < 3))
+}
+
 class JavaBot {
   constructor (username = 'Muse') {
     this.username = username
@@ -382,6 +415,8 @@ class JavaBot {
     this.lastLookPoint = null
     this.lookStats = { calls: 0, turns: 0, skipped: 0 }
     this.recentDrops = [] // [{x,y,z,at}] do not pick these back up
+    this.pillarBusy = false
+    this.lastPillarAt = 0
   }
 
   note (msg) {
@@ -979,6 +1014,168 @@ class JavaBot {
     return 'jumped'
   }
 
+  // Renren's climb: keep looking straight down, hold Space to jump,
+  // and right-click while airborne so the held block lands under our
+  // feet; land on it and repeat. This is only virtual mouse/keys --
+  // no coordinate placement, no digging under renren, and no jump if
+  // the headroom / landing cell is occupied or hazardous.
+  async pillarUp (blocks = 1, { gen = this.actionGen, targetY = null } = {}) {
+    if (this.pillarBusy) return 'pillar already in progress'
+    if (!this.spawned || !this.bot?.entity) return 'pillar failed: not spawned'
+    if (this.windowOpen) return 'pillar failed: window open'
+    if (this.combat) return 'pillar failed: in combat'
+    const Vec3 = require('vec3')
+    const want = Math.max(1, Math.min(12, Math.floor(blocks) || 1))
+    const previousHeld = this.bot.heldItem?.name || null
+    let climbed = 0
+    this.pillarBusy = true
+    this.navigationDepth++
+    this.focusDepth++
+    try {
+      for (let step = 0; step < want; step++) {
+        if (!this.spawned || gen !== this.actionGen) break
+        if (targetY != null && this.bot.entity.position.y >= targetY - 0.25) break
+        const item = choosePillarItem(this.bot.inventory.items())
+        if (!item) return climbed
+          ? `pillared up ${climbed} block(s), then ran out of placeable blocks`
+          : 'pillar failed: no placeable block in inventory'
+        // Wait to be grounded (not falling into a deeper hole).
+        const groundDeadline = Date.now() + 2500
+        while (this.spawned && gen === this.actionGen && !this.bot.entity.onGround &&
+               Date.now() < groundDeadline) await sleep(50)
+        if (!this.bot.entity.onGround) return `pillar failed after ${climbed}: not on ground`
+        const start = this.bot.entity.position.clone()
+        const cell = start.floored()
+        const support = this.bot.blockAt(cell.offset(0, -1, 0))
+        const feetBlock = this.bot.blockAt(cell)
+        const headBlock = this.bot.blockAt(cell.offset(0, 1, 0))
+        const aboveHead = this.bot.blockAt(cell.offset(0, 2, 0))
+        const passable = b => b && (b.boundingBox === 'empty' ||
+          ['air', 'cave_air', 'void_air', 'grass', 'short_grass', 'tall_grass', 'fern', 'snow'].includes(b.name))
+        if (!support || support.boundingBox !== 'block' ||
+            /lava|fire|magma|cactus|powder_snow/.test(support.name)) {
+          return `pillar failed after ${climbed}: no safe block under feet`
+        }
+        if (!passable(feetBlock) || !passable(headBlock) || !passable(aboveHead)) {
+          return `pillar failed after ${climbed}: no headroom to jump`
+        }
+        if ([feetBlock, headBlock, aboveHead].some(b => b && /water|lava/.test(b.name))) {
+          return `pillar failed after ${climbed}: in water/lava`
+        }
+        // Nobody else in the column we are about to fill / jump into.
+        const occupied = Object.values(this.bot.entities || {}).some(e => e && e !== this.bot.entity && e.position &&
+          Math.floor(e.position.x) === cell.x && Math.floor(e.position.z) === cell.z &&
+          e.position.y > start.y - 0.5 && e.position.y < start.y + 2.6)
+        if (occupied) return `pillar failed after ${climbed}: someone is in the way above`
+
+        // Nudge toward the centre of our own cell with W only, so the
+        // placed block is squarely under us rather than at an edge.
+        this.releaseAllKeys()
+        const centre = cell.offset(0.5, 0, 0.5)
+        if (Math.hypot(centre.x - start.x, centre.z - start.z) > 0.34) {
+          await this.smoothLookAt({ x: centre.x, y: start.y + 1.6, z: centre.z }, true)
+          const centreDeadline = Date.now() + 650
+          while (this.spawned && gen === this.actionGen && Date.now() < centreDeadline) {
+            const me = this.bot.entity.position
+            if (Math.floor(me.x) !== cell.x || Math.floor(me.z) !== cell.z) break
+            if (Math.hypot(centre.x - me.x, centre.z - me.z) <= 0.26) break
+            this.holdKey('w', true)
+            await sleep(60)
+          }
+          this.holdKey('w', false)
+          await sleep(80)
+          if (!this.bot.entity.onGround ||
+              Math.floor(this.bot.entity.position.x) !== cell.x ||
+              Math.floor(this.bot.entity.position.z) !== cell.z) {
+            return `pillar failed after ${climbed}: could not centre in the cell`
+          }
+        }
+
+        await this.selectItem(item, 'hand')
+        await sleep(120)
+        let placed = false
+        // Timing varies with server/Geyser delay: retry with the
+        // right-click a little higher in the jump each time.
+        for (const threshold of [0.86, 1.0, 1.1]) {
+          if (!this.spawned || gen !== this.actionGen) break
+          const jumpStartY = this.bot.entity.position.y
+          const yaw = this.bot.entity.yaw
+          const eye = this.eyePos()
+          // Almost exactly straight down, preserving yaw (a point
+          // directly below would make yaw undefined and spin us).
+          await this.smoothLookAt({
+            x: eye.x - Math.sin(yaw) * 0.02,
+            y: eye.y - 3,
+            z: eye.z - Math.cos(yaw) * 0.02
+          }, true)
+          const cursor = this.cursorBlock(4.5)
+          if (!cursor || !cursor.position.equals(support.position)) {
+            return `pillar failed after ${climbed}: cursor is not on the block under my feet`
+          }
+          this.releaseAllKeys()
+          this.holdKey('space', true) // Space: jump, looking down
+          const jumpDeadline = Date.now() + 650
+          while (this.spawned && gen === this.actionGen && Date.now() < jumpDeadline) {
+            if (this.bot.entity.position.y >= jumpStartY + threshold) break
+            await sleep(20)
+          }
+          try {
+            const cursorNow = this.cursorBlock(4.5)
+            if (cursorNow && cursorNow.position.equals(support.position) &&
+                this.bot.entity.position.y > jumpStartY + 0.55) {
+              // Right-click the top face under our feet, mid-jump.
+              await this.bot.placeBlock(support, new Vec3(0, 1, 0))
+              placed = true
+            }
+          } catch (e) {
+            log('[java] pillar place attempt:', e.message)
+          } finally {
+            this.holdKey('space', false)
+          }
+          // Land on the new block (or back where we started).
+          const landDeadline = Date.now() + 1400
+          while (this.spawned && gen === this.actionGen && Date.now() < landDeadline) {
+            if (this.bot.entity.onGround &&
+                Math.abs(this.bot.entity.velocity?.y || 0) < 0.08) break
+            await sleep(50)
+          }
+          await sleep(120)
+          const nowY = this.bot.entity.position.y
+          const placedBlock = this.bot.blockAt(cell)
+          if (placedBlock && placedBlock.name === item.name && nowY >= start.y + 0.85) {
+            placed = true
+            break
+          }
+          placed = false
+          if (nowY < start.y - 0.5) {
+            return `pillar failed after ${climbed}: fell instead of climbing`
+          }
+          // Still in the same cell: try again a little higher.
+          if (Math.floor(this.bot.entity.position.x) !== cell.x ||
+              Math.floor(this.bot.entity.position.z) !== cell.z) break
+        }
+        if (!placed) return `pillar failed after ${climbed}: could not place ${item.name} under my feet`
+        climbed++
+        this.lastPillarAt = Date.now()
+        log('[java] pillared up to', roundPos(this.bot.entity.position), 'with', item.name)
+      }
+      return `pillared up ${climbed} block(s) to y=${round1(this.bot.entity.position.y)}`
+    } catch (e) {
+      return `pillar failed after ${climbed}: ${e.message}`
+    } finally {
+      this.releaseAllKeys()
+      this.pillarBusy = false
+      this.navigationDepth = Math.max(0, this.navigationDepth - 1)
+      this.focusDepth = Math.max(0, this.focusDepth - 1)
+      // Put the tool we were holding back in hand.
+      if (previousHeld && this.spawned && gen === this.actionGen &&
+          this.bot.heldItem?.name !== previousHeld) {
+        const back = this.bot.inventory.items().find(i => i.name === previousHeld)
+        if (back) { try { await this.selectItem(back, 'hand') } catch {} }
+      }
+    }
+  }
+
   doMove (dir, seconds) {
     this.clearControls()
     this.holdKey({ forward: 'w', back: 's', left: 'a', right: 'd' }[dir] || 'w', true)
@@ -1079,6 +1276,20 @@ class JavaBot {
       }
       this.checkStuck(true)
       this.applyDetour()
+      const verticalToUser = t.entity.position.y - this.bot.entity.position.y
+      const flatToUser = Math.hypot(t.entity.position.x - this.bot.entity.position.x,
+        t.entity.position.z - this.bot.entity.position.z)
+      if (!this.pillarBusy && this.bot.entity.onGround &&
+          shouldPillar({
+            vertical: verticalToUser, flat: flatToUser,
+            stalled: (this.detour?.tries || 0) >= 2,
+            hasBlock: Boolean(choosePillarItem(this.bot.inventory.items()))
+          })) {
+        // In a hole / below a ledge while following: look straight
+        // down, jump with Space, right-click a block under our feet.
+        await this.pillarUp(1, { gen: this.actionGen })
+        return
+      }
       const cliff = this.bot.entity.onGround && this.cliffAhead()
       if (cliff && !this.detour) {
         this.detour = { side: Math.random() < 0.5 ? 'left' : 'right', until: Date.now() + 900, tries: 1 }
@@ -2174,6 +2385,18 @@ class JavaBot {
         const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
         if (flat < 3) return { status: 'arrived' }
         if (flat < bestFlat - 2) { bestFlat = flat; lastProgressAt = Date.now() }
+        if (Date.now() - lastProgressAt > 9000 && bot.entity.onGround &&
+            shouldPillar({
+              vertical: Math.max(goal.y, ctx.anchor?.y || goal.y) - me.y,
+              flat, stalled: true,
+              hasBlock: Boolean(choosePillarItem(bot.inventory.items()))
+            })) {
+          this.releaseAllKeys()
+          const r = await this.pillarUp(1, { gen: ctx.gen })
+          log('[java] scout pillar:', r)
+          lastProgressAt = Date.now()
+          continue
+        }
         if (Date.now() - lastProgressAt > 16000) return { status: 'stuck' }
         if (Math.hypot(me.x - ctx.anchor.x, me.z - ctx.anchor.z) > ctx.maxRadius + 20) {
           return { status: 'radius' }
@@ -2409,6 +2632,8 @@ class JavaBot {
     let lastProgressAt = Date.now()
     let detourUntil = 0
     let detourSide = 'left'
+    let pillarAttempts = 0
+    let noPathSince = 0
     this.navigationDepth++
     try {
       while (Date.now() < deadline && this.spawned && gen === this.actionGen) {
@@ -2425,6 +2650,29 @@ class JavaBot {
             me, goal)
           waypoint = 0
           plannedAt = Date.now()
+          if (!path && !noPathSince) noPathSince = Date.now()
+          if (path) noPathSince = 0
+          const noPath = !path && Date.now() - noPathSince > 1200
+          // Hole / ledge escape (also the return leg of stone and
+          // ore gathering, which both come back through doGoto):
+          // ordinary walking stalled or has no route and the goal
+          // is well above us, so jump-place a block under our feet.
+          if (this.bot.entity.onGround && shouldPillar({
+            vertical: goal.y - me.y, flat, stalled, noPath,
+            attempts: pillarAttempts,
+            hasBlock: Boolean(choosePillarItem(this.bot.inventory.items()))
+          })) {
+            pillarAttempts++
+            this.releaseAllKeys()
+            const r = await this.pillarUp(1, { gen, targetY: goal.y })
+            log('[java] goto pillar:', r)
+            path = null
+            plannedAt = 0
+            lastProgressAt = Date.now()
+            bestFlat = Math.hypot(goal.x - this.bot.entity.position.x,
+              goal.z - this.bot.entity.position.z)
+            continue
+          }
           if (stalled) {
             detourSide = detourSide === 'left' ? 'right' : 'left'
             detourUntil = Date.now() + 800
@@ -2967,6 +3215,7 @@ class JavaBot {
         const inWater = feet?.name === 'water' || head?.name === 'water'
         const inLava = feet?.name === 'lava' || head?.name === 'lava'
         this.inWater = Boolean(inWater)
+        if (this.pillarBusy && !inLava) return
         if (inLava) {
           this.holdKey('space', true); this.holdKey('w', true)
           return
@@ -3406,6 +3655,8 @@ class JavaBot {
     const mine = line.match(/^(?:mine|digstone)(?: stone)?(?: ([0-9]+))?$/)
     if (mine) return this.doMine(mine[1] ? Number(mine[1]) : 3)
     if (line === 'place') return this.doPlace()
+    const pillar = line.match(/^(?:pillar|climb)(?: ([0-9]+))?$/)
+    if (pillar) return this.pillarUp(pillar[1] ? Number(pillar[1]) : 1)
     const goto = line.match(/^goto (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)$/)
     if (goto) return this.doGoto(Number(goto[1]), Number(goto[2]), Number(goto[3]))
     if (line === 'scout scan') return JSON.stringify(this.scanScoutArea(this.bot.entity.position))
@@ -3773,6 +4024,9 @@ function parseChatInstruction (raw) {
       return { command: `gather stone${num ? ' ' + num : ''}`, ack: '石を集めてくるね！', report: true }
     }
   }
+  if (has('足元にブロック置いて', 'あしもとにぶろっくおいて', '下向いたまま', 'したむいたまま', 'ジャンプしながら置いて', '登って', 'のぼって')) {
+    return { command: `pillar ${num || 3}`, ack: '下を向いてジャンプしながら足元にブロックを置いて登るね！', report: true }
+  }
   if (has('ジャンプ', '跳んで', 'とんで')) return { command: 'jump', ack: 'ジャンプ！' }
   if (has('ついてきて', 'ついてこい', 'こっちきて', 'こっち来て', '来て')) return { command: 'follow start', ack: 'ついて行くね！' }
   if (has('こっち向いて', 'こっちむいて', 'こっち見て', 'こっちみて', '俺見て', 'おれみて')) return { command: 'look player', ack: 'こっち向いたよ！' }
@@ -3817,5 +4071,6 @@ function sleep (ms) { return new Promise(r => setTimeout(r, ms)) }
 module.exports = {
   JavaBot, probeJava, parseChatInstruction, normalizeJapanese, describeInstructionResult, ORES,
   scoutDirection, clusterSurfaceLava, evaluateVillageEvidence, findWalkPath,
-  lookTurnPlan, easeOutCubic, droppedItemInfo
+  lookTurnPlan, easeOutCubic, droppedItemInfo,
+  pillarItemRank, choosePillarItem, shouldPillar
 }
