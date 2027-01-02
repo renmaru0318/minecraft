@@ -1,1 +1,21 @@
-{"dependencies":{"bedrock-protocol":"3.62.0","nethernet":"1.1.2"},"description":"Bedrock Dedicated Server + Muse bot co-hosted (Render free tier prototype)","engines":{"node":">=20"},"license":"ISC","main":"server.js","name":"muse-bds-bot","scripts":{"start":"node --max-old-space-size=128 server.js","test":"node test-local.js"},"version":"0.1.0"}
+{
+  "dependencies": {
+    "bedrock-protocol": "3.62.0",
+    "nethernet": "1.1.2",
+    "prismarine-auth": "3.1.1",
+    "prismarine-xbox-services": "github:PrismarineJS/prismarine-xbox-services#052a9676f514c5470a723651b1dbb1adcf238944"
+  },
+  "description": "Muse Minecraft Bedrock bot for Render free web service (device-code auth, friend world join, HTTP command endpoint)",
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "ISC",
+  "main": "server.js",
+  "name": "muse-minecraft-bot-render",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test-local.js && node test-combat.js",
+    "test:combat": "node test-combat.js"
+  },
+  "version": "1.0.0"
+}

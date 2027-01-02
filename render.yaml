@@ -1,19 +1,32 @@
-# Render Blueprint: BDS + bot co-hosted in the EXISTING free web service
-# muse-minecraft-bot (user approved reusing it, 2027-01-02).
-# Files live at the repository root; Docker runtime replaces Node runtime.
+# Render Blueprint: free web service for the Muse Minecraft bot.
+# Put this file (and the rest of render-bot/) at the ROOT of a GitHub repo,
+# then in Render: New -> Blueprint -> select the repo.
 services:
   - type: web
     name: muse-minecraft-bot
-    runtime: docker
+    runtime: node
     region: singapore
     plan: free
-    dockerfilePath: ./Dockerfile
+    # --ignore-scripts: raknet-native is a native build we do not need
+    # (NetherNet uses pure-JS werift; RakNet fallback uses jsp-raknet).
+    buildCommand: npm install --ignore-scripts
+    startCommand: npm start
     healthCheckPath: /
     envVars:
-      - key: BOT_USERNAME
+      - key: NODE_VERSION
+        value: "24"
+      - key: MC_USERNAME
         value: Muse3959
+      - key: JOIN_HOST_GAMERTAG
+        value: renmaru0318
       - key: MC_VERSION
         value: 1.26.70
-      # CONTROL_TOKEN already set in the dashboard; keep existing value.
+      # Secret token for the HTTP command endpoint. Render generates it;
+      # read it back from Dashboard -> Environment and give it to Muse.
+      # Never commit a real token to Git.
       - key: CONTROL_TOKEN
+        generateValue: true
+      # Exported auth cache (refresh tokens). Leave empty for the first
+      # deploy; after device-code approval, fill from GET /auth/cache/export.
+      - key: AUTH_CACHE_B64
         sync: false
