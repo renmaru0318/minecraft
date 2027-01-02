@@ -11,12 +11,26 @@
 //   follow start/stop | look player | look <yaw> <pitch> |
 //   sneak on/off | sprint on/off | swing | attack [filter] |
 //   entities [filter] | combat start [filter] [lowHealth] | combat stop |
-//   flee [sec] | dragon | dig | place | status | quit
+//   flee [sec] | dragon | dig | place | chop/tree | status | quit
 // Java extras: goto <x> <y> <z> | inventory | equip <name> | eat
+// Combat/attack only target hostile mobs (never players, unless attack
+// is explicitly given "player" or a username).
 
 function log (...args) { console.log(new Date().toISOString(), ...args) }
 
 const CONTROLS = ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']
+
+// Hostile mobs only: combat must never pick the user (or passive mobs).
+const HOSTILE = new Set([
+  'zombie', 'zombie_villager', 'husk', 'drowned', 'skeleton', 'stray',
+  'bogged', 'wither_skeleton', 'creeper', 'spider', 'cave_spider',
+  'enderman', 'endermite', 'silverfish', 'slime', 'magma_cube', 'witch',
+  'pillager', 'vindicator', 'evoker', 'vex', 'ravager', 'illusioner',
+  'phantom', 'guardian', 'elder_guardian', 'shulker', 'blaze',
+  'ghast', 'piglin_brute', 'hoglin', 'zoglin', 'warden', 'breeze',
+  'creaking', 'ender_dragon', 'wither'
+])
+function isHostile (e) { return Boolean(e && e.type !== 'player' && HOSTILE.has(e.name)) }
 
 class JavaBot {
   constructor (username = 'Muse') {
@@ -82,6 +96,17 @@ class JavaBot {
       })
       bot._client.on('state', (s) => this.note(`state -> ${s}`))
     } catch (e) { this.note('diag hook failed: ' + e.message) }
+    // Knockback fix: in 26.1 entity_velocity carries an lpVec3 already in
+    // blocks/tick, but mineflayer still divides by 8000 (legacy notch
+    // velocity), so knockback became ~0 and the bot never moved when hit.
+    // Re-apply the raw velocity for ourselves after mineflayer's handler.
+    try {
+      bot._client.on('entity_velocity', (packet) => {
+        if (bot.entity && packet.entityId === bot.entity.id && packet.velocity) {
+          bot.entity.velocity.set(packet.velocity.x, packet.velocity.y, packet.velocity.z)
+        }
+      })
+    } catch (e) { this.note('velocity hook failed: ' + e.message) }
     bot.once('login', () => this.note(`login ok version=${bot.version}`))
 
     bot.once('spawn', () => {
@@ -165,7 +190,7 @@ class JavaBot {
       .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9))
   }
 
-  nearestEntity (filter, { playersOnly = false } = {}) {
+  nearestEntity (filter, { playersOnly = false, hostileOnly = false, excludePlayers = false } = {}) {
     if (!this.bot) return null
     const me = this.bot.entity
     let best = null
@@ -173,6 +198,8 @@ class JavaBot {
     for (const e of Object.values(this.bot.entities || {})) {
       if (!e || e === me || !e.position) continue
       if (playersOnly && e.type !== 'player') continue
+      if (excludePlayers && e.type === 'player') continue
+      if (hostileOnly && !isHostile(e)) continue
       if (filter && !`${e.name || ''} ${e.username || ''}`.toLowerCase().includes(filter.toLowerCase())) continue
       const d = me.position.distanceTo(e.position)
       if (d < bestDist) { bestDist = d; best = e }
@@ -180,9 +207,35 @@ class JavaBot {
     return best ? { entity: best, distance: bestDist } : null
   }
 
-  async lookAtEntity (e) {
+  // Smooth look: turn toward the point in small steps (mineflayer's
+  // lookAt snaps instantly, which looked jittery when called every
+  // 200ms from follow/combat). force=true only when an action needs
+  // exact aim right now.
+  async smoothLookAt (point, force = false) {
+    if (!this.bot || !this.bot.entity) return
+    const eye = this.bot.entity.position.offset(0, this.bot.entity.eyeHeight || 1.62, 0)
+    const dx = point.x - eye.x
+    const dy = point.y - eye.y
+    const dz = point.z - eye.z
+    const yaw = Math.atan2(-dx, -dz)
+    const pitch = Math.atan2(dy, Math.hypot(dx, dz))
+    if (force) { await this.bot.look(yaw, pitch, true); return }
+    // One gentle step per call; callers run on a timer so the head
+    // glides instead of snapping. Skip tiny corrections.
+    let dyaw = yaw - this.bot.entity.yaw
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2
+    const dpitch = pitch - this.bot.entity.pitch
+    if (Math.abs(dyaw) < 0.02 && Math.abs(dpitch) < 0.02) return
+    const step = 0.35 // max radians per call
+    const nyaw = this.bot.entity.yaw + Math.max(-step, Math.min(step, dyaw * 0.6))
+    const npitch = this.bot.entity.pitch + Math.max(-step, Math.min(step, dpitch * 0.6))
+    await this.bot.look(nyaw, npitch, true)
+  }
+
+  async lookAtEntity (e, force = false) {
     const target = e.position.offset(0, (e.height || 1.8) * 0.85, 0)
-    await this.bot.lookAt(target, true)
+    await this.smoothLookAt(target, force)
   }
 
   doJump () {
@@ -202,16 +255,29 @@ class JavaBot {
   startFollow () {
     this.follow = true
     if (this.followTimer) clearInterval(this.followTimer)
+    let tick = 0
     this.followTimer = setInterval(async () => {
       if (!this.spawned || !this.follow) return
+      tick++
       const t = this.nearestEntity(null, { playersOnly: true })
-      if (!t) { this.setControl('forward', false); return }
-      try { await this.lookAtEntity(t.entity) } catch {}
-      this.setControl('forward', t.distance > 2.5)
-      this.setControl('sprint', t.distance > 7)
-      // Hop if a block is right in front (simple terrain help).
-      const front = this.bot.blockAtCursor(1.2)
-      if (front && t.distance > 2.5 && this.bot.entity.onGround) this.doJump()
+      if (!t) {
+        this.setControl('forward', false); this.setControl('sprint', false); this.setControl('jump', false)
+        return
+      }
+      // Look smoothly, and only every other tick, to avoid jitter.
+      if (tick % 2 === 0) { try { await this.lookAtEntity(t.entity) } catch {} }
+      const d = t.distance
+      this.setControl('forward', d > 2.2)
+      // Jump-dash (sprint + jump) is faster: use it when not too close,
+      // ease off near the user so we don't overshoot / bump into them.
+      const dash = d > 4
+      this.setControl('sprint', dash)
+      if (d > 2.2 && this.bot.entity.onGround) {
+        // Hop while moving (also clears 1-block steps); near the user
+        // only hop for an actual block in front.
+        const front = this.bot.blockAtCursor(1.2)
+        if (dash || front) this.doJump()
+      }
     }, 200)
     return 'follow started'
   }
@@ -221,18 +287,28 @@ class JavaBot {
     if (this.followTimer) { clearInterval(this.followTimer); this.followTimer = null }
     this.setControl('forward', false)
     this.setControl('sprint', false)
+    this.setControl('jump', false)
     return 'follow stopped'
   }
 
   async doAttack (filter) {
-    const t = this.nearestEntity(filter)
-    if (!t) return filter ? `no entity matching ${filter}` : 'no entity nearby'
-    try { await this.lookAtEntity(t.entity) } catch {}
+    // Players are only attacked when explicitly named ("player" or a
+    // username); otherwise hostile mobs only, never the user.
+    const f = filter ? filter.toLowerCase() : null
+    const explicitPlayer = Boolean(f && (f === 'player' ||
+      Object.values(this.bot.entities || {}).some(e => e && e.type === 'player' &&
+        (e.username || '').toLowerCase().includes(f))))
+    const t = explicitPlayer
+      ? this.nearestEntity(f === 'player' ? null : filter, { playersOnly: true })
+      : this.nearestEntity(filter, { hostileOnly: true })
+    if (!t) return filter ? `no hostile mob matching ${filter}` : 'no hostile mob nearby'
+    try { await this.lookAtEntity(t.entity, true) } catch {}
     this.bot.attack(t.entity)
     return `attacked ${t.entity.username || t.entity.name} at ${round1(t.distance)}m`
   }
 
   startCombat (filter, lowHealth) {
+    if (filter && filter.toLowerCase() === 'player') return 'combat never targets players'
     this.stopCombat()
     this.combat = { filter: filter || null, lowHealth: lowHealth || 0, startedAt: Date.now(), attacks: 0 }
     let lastAttack = 0
@@ -244,13 +320,14 @@ class JavaBot {
         this.doFlee(3)
         return
       }
-      const t = this.nearestEntity(this.combat.filter)
+      const t = this.nearestEntity(this.combat.filter, { hostileOnly: true })
       if (!t) {
         this.lastCombatResult = `target gone after ${this.combat.attacks} attacks`
         this.stopCombat('target gone')
         this.clearControls()
         return
       }
+      // Face the mob (not the user), smoothly.
       try { await this.lookAtEntity(t.entity) } catch {}
       this.setControl('forward', t.distance > 3)
       this.setControl('sprint', t.distance > 6)
@@ -271,13 +348,13 @@ class JavaBot {
   }
 
   doFlee (seconds) {
-    const t = this.nearestEntity(this.combat?.filter)
+    const t = this.nearestEntity(this.combat?.filter, { hostileOnly: true })
     this.stopCombat('flee')
     if (t) {
       // Face away from the threat, then sprint.
       const me = this.bot.entity.position
       const away = me.offset(me.x - t.entity.position.x, 0, me.z - t.entity.position.z)
-      this.bot.lookAt(away.offset(0, 1.6, 0), true).catch(() => {})
+      this.smoothLookAt(away.offset(0, 1.6, 0), true).catch(() => {})
     }
     this.setControl('sprint', true)
     this.setControl('forward', true)
@@ -296,6 +373,7 @@ class JavaBot {
     if (!block) return 'no block in reach'
     const name = block.name
     try {
+      await this.smoothLookAt(block.position.offset(0.5, 0.5, 0.5), true)
       await this.bot.dig(block)
       return `dug ${name}`
     } catch (e) {
@@ -309,10 +387,55 @@ class JavaBot {
     const ref = this.bot.blockAtCursor(4.5)
     if (!ref) return 'no block in reach to place against'
     try {
+      await this.smoothLookAt(ref.position.offset(0.5, 0.5, 0.5), true)
       await this.bot.placeBlock(ref, { x: 0, y: 1, z: 0 })
       return `placed ${held.name}`
     } catch (e) {
       return `place failed: ${e.message}`
+    }
+  }
+
+  // "Chop a nearby tree": find nearest log, walk to it, dig it (and the
+  // log above it if reachable), then come back near the user.
+  async doChop () {
+    const bot = this.bot
+    const wasFollowing = this.follow
+    if (wasFollowing) this.stopFollow()
+    try {
+      const ids = []
+      for (const [name, b] of Object.entries(bot.registry?.blocksByName || {})) {
+        if (name.endsWith('_log') || name.endsWith('_stem')) ids.push(b.id)
+      }
+      if (!ids.length) return 'log block types unknown'
+      const found = bot.findBlock({ matching: ids, maxDistance: 32 })
+      if (!found) return 'no tree (log) found nearby'
+      let dug = 0
+      let target = found
+      for (let i = 0; i < 4 && target; i++) {
+        const dist = bot.entity.position.distanceTo(target.position)
+        if (dist > 3.5) {
+          await this.doGoto(target.position.x, target.position.y, target.position.z)
+        }
+        const block = bot.blockAt(target.position)
+        if (!block || !/(_log|_stem)$/.test(block.name)) break
+        if (bot.entity.position.distanceTo(block.position) > 4.5) {
+          return dug ? `chopped ${dug} log(s), next log out of reach` : 'tree found but could not reach it'
+        }
+        await this.smoothLookAt(block.position.offset(0.5, 0.5, 0.5), true)
+        await bot.dig(block)
+        dug++
+        target = bot.blockAt(block.position.offset(0, 1, 0))
+        if (target && !/(_log|_stem)$/.test(target.name)) target = null
+      }
+      if (!dug) return 'could not chop the tree'
+      // Return to near the user.
+      const t = this.nearestEntity(null, { playersOnly: true })
+      if (t) await this.doGoto(t.entity.position.x, t.entity.position.y, t.entity.position.z)
+      return `chopped ${dug} log(s) and came back`
+    } catch (e) {
+      return `chop failed: ${e.message}`
+    } finally {
+      if (wasFollowing && this.spawned) this.startFollow()
     }
   }
 
@@ -328,7 +451,7 @@ class JavaBot {
         const me = this.bot.entity.position
         const flat = Math.hypot(goal.x - me.x, goal.z - me.z)
         if (flat < 1.2) return `arrived near ${x},${y},${z}`
-        await this.bot.lookAt(goal.offset(0, 1.6, 0), true)
+        await this.smoothLookAt(goal.offset(0, 1.6, 0))
         this.setControl('sprint', flat > 8)
         const front = this.bot.blockAtCursor(1.2)
         if (front && this.bot.entity.onGround) this.doJump()
@@ -387,7 +510,7 @@ class JavaBot {
       // Degrees, same convention as the Bedrock core.
       const yaw = Number(look[1]) * Math.PI / 180
       const pitch = Number(look[2]) * Math.PI / 180
-      return this.bot.look(yaw, pitch, true).then(() => `yaw=${look[1]} pitch=${look[2]}`)
+      return this.bot.look(yaw, pitch, false).then(() => `yaw=${look[1]} pitch=${look[2]}`)
     }
     if (line === 'sneak on') { this.setControl('sneak', true); return 'sneak on' }
     if (line === 'sneak off') { this.setControl('sneak', false); return 'sneak off' }
@@ -407,6 +530,7 @@ class JavaBot {
     if (flee) return this.doFlee(Number(flee[1] || 3))
     if (line === 'dragon' || line === 'dragon status') return JSON.stringify(this.dragonStatus())
     if (line === 'dig') return this.doDig()
+    if (line === 'chop' || line === 'tree' || line === 'chop tree') return this.doChop()
     if (line === 'place') return this.doPlace()
     const goto = line.match(/^goto (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)$/)
     if (goto) return this.doGoto(Number(goto[1]), Number(goto[2]), Number(goto[3]))
@@ -416,7 +540,7 @@ class JavaBot {
     if (line === 'eat') return this.doEat()
     if (line === 'status') return JSON.stringify(this.status())
     if (line === 'quit') { setTimeout(() => this.disconnect('quit command'), 100); return 'quitting (disconnect)' }
-    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | goto <x> <y> <z> | inventory | equip <name> | eat | status | quit)'
+    return 'unknown command (jump | chat <text> | move forward/back/left/right [sec] | stop | follow start/stop | look player | look <yaw> <pitch> | sneak on/off | sprint on/off | swing | attack [filter] | entities [filter] | combat start [filter] [lowHealth] | combat stop | flee [sec] | dragon | dig | place | chop/tree | goto <x> <y> <z> | inventory | equip <name> | eat | status | quit)'
   }
 
   status () {
